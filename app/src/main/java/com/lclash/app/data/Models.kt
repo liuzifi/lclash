@@ -114,6 +114,7 @@ data class ConnectionUi(
     val host: String,
     val destination: String,
     val network: String,
+    val source: String = "",
     val rule: String,
     val chains: String,
     val upload: Long = 0L,

@@ -523,7 +523,7 @@ class AppRepository(private val app: Application) {
                 app.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
                     ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
             }.getOrNull()
-            importBytes(bytes, name)
+            importBytes(bytes, name).getOrThrow()
         }
     }
 

@@ -36,7 +36,6 @@ object ConfigPipeline {
             isPrettyFlow = true
             indent = 2
             indicatorIndent = 2
-            isIndentWithIndicator = true
             width = 4096
             lineBreak = DumperOptions.LineBreak.UNIX
         }

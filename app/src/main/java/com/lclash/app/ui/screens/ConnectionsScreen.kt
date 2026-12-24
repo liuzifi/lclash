@@ -325,7 +325,7 @@ private suspend fun callCoreNoArgs(method: String): Boolean = runCatching {
     json.optJSONObject("error") == null && json.optBoolean("result", true)
 }.getOrDefault(false)
 
-private fun loadConnections(): ConnectionSnapshotUi = runCatching {
+private suspend fun loadConnections(): ConnectionSnapshotUi = runCatching {
     val raw = CoreBridge.invoke("getConnections") ?: return@runCatching ConnectionSnapshotUi()
     val root = JSONObject(raw)
     if (root.optJSONObject("error") != null) return@runCatching ConnectionSnapshotUi()
@@ -380,6 +380,7 @@ private fun parseConnections(array: JSONArray?): List<ConnectionUi> {
                     host = host,
                     destination = destination,
                     network = metadata?.optString("network").orEmpty().ifBlank { "tcp" },
+                    source = source,
                     rule = rule,
                     chains = chains,
                     upload = obj.optLong("upload"),
