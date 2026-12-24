@@ -6,11 +6,12 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-val keystorePath: String? = providers.gradleProperty("LCLASH_KEYSTORE").orNull
-val keystorePassword: String? = providers.gradleProperty("LCLASH_STORE_PASSWORD").orNull
-val keystoreAlias: String? = providers.gradleProperty("LCLASH_KEY_ALIAS").orNull
-val keyPassword: String? = providers.gradleProperty("LCLASH_KEY_PASSWORD").orNull
-val hasReleaseSigning = keystorePath != null && keystorePassword != null && keystoreAlias != null && keyPassword != null
+val signingKeystorePath: String? = providers.gradleProperty("LCLASH_KEYSTORE").orNull
+val signingStorePassword: String? = providers.gradleProperty("LCLASH_STORE_PASSWORD").orNull
+val signingKeyAlias: String? = providers.gradleProperty("LCLASH_KEY_ALIAS").orNull
+val signingKeyPassword: String? = providers.gradleProperty("LCLASH_KEY_PASSWORD").orNull
+val hasReleaseSigning = signingKeystorePath != null && signingStorePassword != null &&
+    signingKeyAlias != null && signingKeyPassword != null
 
 android {
     namespace = "com.lclash.app"
@@ -32,10 +33,10 @@ android {
     signingConfigs {
         if (hasReleaseSigning) {
             create("release") {
-                storeFile = file(keystorePath!!)
-                storePassword = keystorePassword
-                keyAlias = keystoreAlias
-                keyPassword = keyPassword
+                storeFile = file(signingKeystorePath!!)
+                storePassword = signingStorePassword
+                keyAlias = signingKeyAlias
+                keyPassword = signingKeyPassword
             }
         }
     }
