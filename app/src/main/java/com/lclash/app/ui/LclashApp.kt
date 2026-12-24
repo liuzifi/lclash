@@ -1,86 +1,217 @@
 package com.lclash.app.ui
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import android.Manifest
+import android.app.Activity
+import android.content.pm.PackageManager
+import android.net.VpnService as SystemVpnService
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Card
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Article
+import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.Lan
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import com.lclash.core.CoreBridge
-import com.lclash.core.CoreProbe
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lclash.app.AppGraph
+import com.lclash.app.service.RunState
+import com.lclash.app.ui.screens.AccessControlScreen
+import com.lclash.app.ui.screens.ConnectionsScreen
+import com.lclash.app.ui.screens.DashboardScreen
+import com.lclash.app.ui.screens.LogsScreen
+import com.lclash.app.ui.screens.ProfilesScreen
+import com.lclash.app.ui.screens.ProxiesScreen
+import com.lclash.app.ui.screens.RulesScreen
+import com.lclash.app.ui.screens.ScriptsScreen
+import com.lclash.app.ui.screens.SettingsScreen
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+private data class TabSpec(
+    val key: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val label: String,
+    val titleKey: String,
+)
+
 @Composable
-fun LclashApp() {
-    var probe by remember { mutableStateOf<CoreProbe?>(null) }
-    LaunchedEffect(Unit) {
-        probe = CoreBridge.probe()
+fun LclashApp(
+    incomingLink: String? = null,
+    onConsumeLink: () -> Unit = {},
+    vpnRequestTick: Int = 0,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val repository = AppGraph.repository
+    val controller = AppGraph.controller
+
+    val settings by repository.settings.collectAsStateWithLifecycle()
+    val runState by controller.runState.collectAsStateWithLifecycle()
+    val strings = remember(settings.language) { I18n.forLanguage(settings.language) }
+
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var subScreen by rememberSaveable { mutableStateOf<String?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val vpnPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            scope.launch { controller.start() }
+        } else {
+            repository.postMessage(strings["msg.vpnPermissionDenied"])
+        }
     }
-    Scaffold(
-        topBar = {
-            TopAppBar(title = { Text("Lclash") })
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { /* Foreground service still runs if the user declines notifications. */ }
+
+    val startVpn: () -> Unit = {
+        val prepare = SystemVpnService.prepare(context)
+        if (prepare != null) {
+            vpnPermissionLauncher.launch(prepare)
+        } else {
+            scope.launch { controller.start() }
+        }
+    }
+    val stopVpn: () -> Unit = {
+        scope.launch { controller.stop() }
+    }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
         ) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "核心桥接",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    val current = probe
-                    if (current == null) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("正在探测 libcore.so …")
-                        }
-                    } else {
-                        Text(current.summary)
-                    }
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    LaunchedEffect(vpnRequestTick) {
+        if (vpnRequestTick > 0) startVpn()
+    }
+
+    LaunchedEffect(incomingLink) {
+        val link = incomingLink ?: return@LaunchedEffect
+        onConsumeLink()
+        repository.importFromDeepLink(link)
+            .onFailure { repository.postMessage(it.message ?: strings["profiles.importFailed"]) }
+    }
+
+    LaunchedEffect(Unit) {
+        repository.events.collect { message ->
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    // Foreground subscription auto-update scheduler.
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000L)
+            val now = System.currentTimeMillis()
+            var updated = 0
+            repository.profiles.value.forEach { profile ->
+                if (!profile.autoUpdate || profile.url.isBlank()) return@forEach
+                val interval = profile.autoUpdateDurationMillis.takeIf { it > 0 }
+                    ?: (24L * 60 * 60 * 1000)
+                val last = profile.lastUpdateDate ?: 0L
+                if (now - last >= interval) {
+                    val result = repository.updateProfile(profile.id)
+                    if (result.isSuccess) updated++
                 }
             }
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = "M0 里程碑",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Text("原生 Compose 壳 + JNI 桥接 + 核心构建流水线")
+            if (updated > 0) {
+                runCatching { controller.reloadConfig() }
+                repository.postMessage(strings.format("profiles.autoUpdated", updated))
+            }
+        }
+    }
+
+    val tabs = listOf(
+        TabSpec("dashboard", Icons.Rounded.Dashboard, strings["tab.dashboard"], "dash.title"),
+        TabSpec("proxies", Icons.Rounded.SwapHoriz, strings["tab.proxies"], "proxies.title"),
+        TabSpec("profiles", Icons.Rounded.Article, strings["tab.profiles"], "profiles.title"),
+        TabSpec("connections", Icons.Rounded.Lan, strings["tab.connections"], "connections.title"),
+        TabSpec("settings", Icons.Rounded.Settings, strings["tab.settings"], "settings.title"),
+    )
+
+    BackHandler(enabled = subScreen != null) { subScreen = null }
+
+    CompositionLocalProvider(LocalStrings provides strings) {
+        Scaffold(
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            bottomBar = {
+                if (subScreen == null) {
+                    NavigationBar {
+                        tabs.forEachIndexed { index, tab ->
+                            NavigationBarItem(
+                                selected = selectedTab == index,
+                                onClick = { selectedTab = index },
+                                icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                label = { Text(tab.label) },
+                            )
+                        }
+                    }
+                }
+            },
+        ) { padding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+            ) {
+                when (subScreen) {
+                    "scripts" -> ScriptsScreen(onBack = { subScreen = null })
+                    "rules" -> RulesScreen(onBack = { subScreen = null })
+                    "access" -> AccessControlScreen(onBack = { subScreen = null })
+                    "logs" -> LogsScreen(onBack = { subScreen = null })
+                    else -> when (selectedTab) {
+                        0 -> DashboardScreen(
+                            runState = runState,
+                            onStart = startVpn,
+                            onStop = stopVpn,
+                            onOpenTab = { selectedTab = it },
+                        )
+                        1 -> ProxiesScreen(runState = runState, onOpenProfiles = { selectedTab = 2 })
+                        2 -> ProfilesScreen(
+                            onOpenScripts = { subScreen = "scripts" },
+                            onOpenRules = { subScreen = "rules" },
+                        )
+                        3 -> ConnectionsScreen(runState = runState, onStart = startVpn)
+                        4 -> SettingsScreen(
+                            onOpenScripts = { subScreen = "scripts" },
+                            onOpenRules = { subScreen = "rules" },
+                            onOpenAccessControl = { subScreen = "access" },
+                            onOpenLogs = { subScreen = "logs" },
+                        )
+                    }
                 }
             }
         }

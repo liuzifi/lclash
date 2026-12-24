@@ -33,7 +33,7 @@ fun BroadcastAction.intent(): Intent = Intent("${GlobalState.packageName}.intent
 fun BroadcastAction.sendBroadcast() {
     val intent = intent()
     GlobalState.log("Send broadcast: ${intent.action}")
-    GlobalState.application.sendBroadcast(intent, GlobalState.receiveBroadcastPermission)
+    GlobalState.application.sendBroadcast(intent)
 }
 
 fun Intent.toPendingIntent(requestCode: Int = action?.hashCode() ?: 0): PendingIntent =
@@ -98,3 +98,6 @@ fun Context.receiveBroadcastFlow(configure: IntentFilter.() -> Unit): Flow<Inten
         runCatching { unregisterReceiver(receiver) }
     }
 }
+
+
+fun BroadcastAction.intentAction(): String = "${GlobalState.packageName}.intent.action.$name"

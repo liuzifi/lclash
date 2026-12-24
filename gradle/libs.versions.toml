@@ -8,6 +8,9 @@ lifecycle = "2.9.4"
 composeBom = "2025.10.01"
 coroutines = "1.10.2"
 serialization = "1.9.0"
+snakeyaml = "2.3"
+quickjs = "0.9.2"
+zxing = "3.5.3"
 ndk = "28.2.13676358"
 cmake = "3.22.1"
 
@@ -23,9 +26,14 @@ androidx-compose-ui-graphics = { module = "androidx.compose.ui:ui-graphics" }
 androidx-compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
 androidx-compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
 androidx-compose-material3 = { module = "androidx.compose.material3:material3" }
+androidx-compose-material-icons-core = { module = "androidx.compose.material:material-icons-core" }
+androidx-compose-material-icons-extended = { module = "androidx.compose.material:material-icons-extended" }
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
+snakeyaml = { module = "org.yaml:snakeyaml", version.ref = "snakeyaml" }
+quickjs = { module = "app.cash.quickjs:quickjs-android", version.ref = "quickjs" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

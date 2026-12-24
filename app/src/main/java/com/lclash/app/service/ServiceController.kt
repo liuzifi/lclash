@@ -1,0 +1,260 @@
+package com.lclash.app.service
+
+import android.app.Application
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.net.VpnService as SystemVpnService
+import android.os.Build
+import android.os.IBinder
+import android.os.SystemClock
+import com.lclash.app.AppGraph
+import com.lclash.app.MainActivity
+import com.lclash.core.Core
+import com.lclash.service.GlobalState
+import com.lclash.service.ServiceConfig
+import com.lclash.service.VpnService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+enum class RunState {
+    STOPPED,
+    STARTING,
+    STARTED,
+    STOPPING,
+}
+
+/**
+ * Owns the VPN lifecycle:
+ *  1. Build the effective config and feed it to the Go core via quickSetup.
+ *  2. Bind to the in-process [VpnService] and start TUN / foreground modules.
+ *
+ * State transitions are serialized so a quick double click on the dashboard
+ * cannot start two TUN devices or leave an orphaned binding.
+ */
+class ServiceController(private val app: Application) {
+    private val stateMutex = Mutex()
+    private val _runState = MutableStateFlow(RunState.STOPPED)
+    val runState = _runState.asStateFlow()
+
+    private val _startedAt = MutableStateFlow(0L)
+    val startedAt: kotlinx.coroutines.flow.StateFlow<Long> = _startedAt.asStateFlow()
+
+    private val _lastError = MutableStateFlow<String?>(null)
+    val lastError = _lastError.asStateFlow()
+
+    @Volatile
+    private var boundService: VpnService? = null
+
+    @Volatile
+    private var connection: ServiceConnection? = null
+
+    /**
+     * Entry point for notification actions, tiles and UI buttons. Requests
+     * system VPN consent through MainActivity when it has not been granted
+     * yet. Returns true when the request could be handled immediately.
+     */
+    fun requestStart(): Boolean {
+        val prepare = SystemVpnService.prepare(app)
+        if (prepare != null) {
+            GlobalState.log("VPN permission required; opening MainActivity")
+            val intent = Intent(app, MainActivity::class.java).apply {
+                action = MainActivity.ACTION_REQUEST_VPN
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP,
+                )
+            }
+            runCatching { app.startActivity(intent) }
+                .onFailure { GlobalState.log("Unable to open MainActivity: $it") }
+            return false
+        }
+        GlobalState.launch { start() }
+        return true
+    }
+
+    fun requestStop() {
+        GlobalState.launch { stop() }
+    }
+
+    fun requestToggle() {
+        val state = _runState.value
+        if (state == RunState.STARTED || state == RunState.STARTING || state == RunState.STOPPING) {
+            requestStop()
+        } else {
+            requestStart()
+        }
+    }
+
+    /** Loads the config into the core without attaching a TUN device. */
+    suspend fun warmUpCore() {
+        stateMutex.withLock {
+            if (_runState.value != RunState.STOPPED) return@withLock
+            runCatching { applyCoreConfig() }
+                .onFailure { GlobalState.log("Core warm-up failed: $it") }
+        }
+    }
+
+    /** Re-applies the active profile/rules/scripts without restarting the TUN. */
+    suspend fun reloadConfig() {
+        stateMutex.withLock {
+            val state = _runState.value
+            if (state == RunState.STOPPING) return@withLock
+            runCatching { applyCoreConfig() }
+                .onFailure {
+                    GlobalState.log("Config reload failed: $it")
+                    AppGraph.repository.postMessage("配置重载失败: ${it.message ?: it.javaClass.simpleName}")
+                }
+        }
+    }
+    private suspend fun applyCoreConfig() = withContext(Dispatchers.IO) {
+        AppGraph.repository.prepareCoreFiles()
+        val initParams = JSONObject().apply {
+            put("home-dir", app.filesDir.absolutePath)
+            put("version", Build.VERSION.SDK_INT)
+        }.toString()
+        val setupParams = AppGraph.repository.setupParamsJson()
+        val message = withTimeoutOrNull(INIT_TIMEOUT_MS) {
+            suspendCancellableCoroutine<String?> { continuation ->
+                Core.quickSetup(initParams, setupParams) { result ->
+                    if (continuation.isActive) continuation.resume(result)
+                }
+            }
+        } ?: error("核心初始化超时")
+        if (message.isNotEmpty()) error("核心初始化失败：$message")
+    }
+
+    suspend fun start(): Result<Unit> = stateMutex.withLock {
+        when (_runState.value) {
+            RunState.STARTED, RunState.STARTING -> return@withLock Result.success(Unit)
+            else -> Unit
+        }
+        if (SystemVpnService.prepare(app) != null) {
+            _lastError.value = "需要授予 VPN 权限"
+            return@withLock Result.failure(IllegalStateException("需要授予 VPN 权限"))
+        }
+        _runState.value = RunState.STARTING
+        _lastError.value = null
+        try {
+            applyCoreConfig()
+            ServiceConfig.updateVpnOptions(AppGraph.repository.vpnOptions())
+            ServiceConfig.updateNotificationParams(AppGraph.repository.notificationParams())
+            val service = bindVpnService()
+            boundService = service
+            withContext(Dispatchers.IO) { service.start() }
+            _startedAt.value = SystemClock.elapsedRealtime()
+            _runState.value = RunState.STARTED
+            GlobalState.log("Lclash VPN started")
+            Result.success(Unit)
+        } catch (error: Throwable) {
+            GlobalState.log("Start failed: $error")
+            runCatching { boundService?.stop() }
+            boundService = null
+            releaseConnection()
+            _startedAt.value = 0L
+            _lastError.value = error.message ?: error.javaClass.simpleName
+            _runState.value = RunState.STOPPED
+            AppGraph.repository.postMessage("启动失败: ${error.message ?: error.javaClass.simpleName}")
+            Result.failure(error)
+        }
+    }
+
+    suspend fun stop(): Result<Unit> = stateMutex.withLock {
+        when (_runState.value) {
+            RunState.STOPPED, RunState.STOPPING -> return@withLock Result.success(Unit)
+            else -> Unit
+        }
+        _runState.value = RunState.STOPPING
+        val service = boundService
+        try {
+            withContext(Dispatchers.IO) { runCatching { service?.stop() } }
+        } finally {
+            boundService = null
+            releaseConnection()
+            _startedAt.value = 0L
+            _runState.value = RunState.STOPPED
+            GlobalState.log("Lclash VPN stopped")
+        }
+        // Keep the core's proxy listeners alive so the proxy list stays browsable.
+        runCatching { applyCoreConfig() }
+            .onFailure { GlobalState.log("Core re-warm after stop failed: $it") }
+        Result.success(Unit)
+    }
+
+    private suspend fun bindVpnService(): VpnService = withContext(Dispatchers.Main.immediate) {
+        withTimeout(BIND_TIMEOUT_MS) {
+            suspendCancellableCoroutine { continuation ->
+                lateinit var conn: ServiceConnection
+                conn = object : ServiceConnection {
+                    override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                        val service = (binder as? VpnService.LocalBinder)?.service
+                        if (service == null) {
+                            runCatching { app.unbindService(conn) }
+                            if (continuation.isActive) {
+                                continuation.resumeWithException(IllegalStateException("无法连接 VPN 服务"))
+                            }
+                            return
+                        }
+                        connection = conn
+                        if (continuation.isActive) continuation.resume(service)
+                    }
+
+                    override fun onServiceDisconnected(name: ComponentName?) {
+                        boundService = null
+                        _startedAt.value = 0L
+                        if (_runState.value == RunState.STARTED) _runState.value = RunState.STOPPED
+                    }
+
+                    override fun onBindingDied(name: ComponentName?) {
+                        boundService = null
+                        _startedAt.value = 0L
+                        if (_runState.value == RunState.STARTED) _runState.value = RunState.STOPPED
+                    }
+
+                    override fun onNullBinding(name: ComponentName?) {
+                        if (continuation.isActive) {
+                            continuation.resumeWithException(IllegalStateException("VPN 服务绑定返回空"))
+                        }
+                    }
+                }
+                val intent = Intent(app, VpnService::class.java)
+                val bound = runCatching { app.bindService(intent, conn, Context.BIND_AUTO_CREATE) }
+                    .getOrDefault(false)
+                if (!bound) {
+                    if (continuation.isActive) {
+                        continuation.resumeWithException(IllegalStateException("无法绑定 VPN 服务"))
+                    }
+                    return@suspendCancellableCoroutine
+                }
+                continuation.invokeOnCancellation {
+                    runCatching { app.unbindService(conn) }
+                }
+            }
+        }
+    }
+
+    private suspend fun releaseConnection() = withContext(Dispatchers.Main.immediate) {
+        val conn = connection ?: return@withContext
+        connection = null
+        runCatching { app.unbindService(conn) }
+            .onFailure { GlobalState.log("unbindService failed: $it") }
+    }
+
+    companion object {
+        private const val INIT_TIMEOUT_MS = 30_000L
+        private const val BIND_TIMEOUT_MS = 5_000L
+    }
+}

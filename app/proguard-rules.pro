@@ -5,3 +5,11 @@
 -keepclasseswithmembernames class * {
     native <methods>;
 }
+
+# QuickJS is loaded reflectively by JsOverrideEngine for JS config overrides.
+-keep class app.cash.quickjs.** { *; }
+-dontwarn app.cash.quickjs.**
+
+# SnakeYAML resolves constructors and classes reflectively in some code paths.
+-keep class org.yaml.snakeyaml.** { *; }
+-dontwarn org.yaml.snakeyaml.**

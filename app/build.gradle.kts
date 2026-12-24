@@ -21,8 +21,9 @@ android {
         applicationId = "com.lclash.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
+        resourceConfigurations += listOf("en", "zh")
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -57,6 +58,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {
@@ -68,6 +70,15 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+        jniLibs {
+            useLegacyPackaging = false
+        }
+    }
+
+    androidResources {
+        // Bundle only the two essential GEO databases; ASN.mmdb and GEOIP.metadb are
+        // downloaded on demand by GeoResourceManager (saves ~20 MB per APK).
+        noCompress += listOf("dat", "mmdb", "metadb")
     }
 }
 
@@ -89,7 +100,12 @@ dependencies {
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.compose.material.icons.core)
+    implementation(libs.androidx.compose.material.icons.extended)
+    implementation(libs.zxing.core)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.snakeyaml)
+    implementation(libs.quickjs)
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

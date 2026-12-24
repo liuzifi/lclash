@@ -19,5 +19,5 @@ object Components {
         get() = ComponentName(GlobalState.packageName, "$APP_PACKAGE.TileService")
 
     val serviceBroadcastReceiver: ComponentName
-        get() = ComponentName(GlobalState.packageName, "$APP_PACKAGE.ServiceBroadcastReceiver")
+        get() = ComponentName(GlobalState.packageName, "$APP_PACKAGE.service.ServiceBroadcastReceiver")
 }
