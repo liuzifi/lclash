@@ -1,0 +1,27 @@
+# Gradle / Android
+.gradle/
+build/
+**/build/
+local.properties
+*.iml
+.idea/
+.kotlin/
+
+# Native build outputs (produced by CI / scripts/build-core.sh)
+core/src/main/jniLibs/*/libclash.so
+core/src/main/jniLibs/*/libclash.h
+core/src/main/cpp/includes/*/*.h
+core/.cxx/
+app/.cxx/
+core-go/Clash.Meta/
+
+# Secrets / signing
+*.jks
+*.keystore
+keystore.properties
+.env
+.dev.vars
+
+# OS
+.DS_Store
+Thumbs.db

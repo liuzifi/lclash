@@ -1,0 +1,83 @@
+name: build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    name: Core (libclash.so, arm64-v8a)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.4'
+
+      - name: Setup Android NDK r28c
+        id: setup-ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r28c
+          add-to-path: true
+
+      - name: Build libclash.so
+        env:
+          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: bash scripts/build-core.sh
+
+      - name: Stage native artifacts
+        run: |
+          mkdir -p native-artifacts/jniLibs/arm64-v8a native-artifacts/includes/arm64-v8a
+          cp core/src/main/jniLibs/arm64-v8a/libclash.so native-artifacts/jniLibs/arm64-v8a/
+          cp core/src/main/jniLibs/arm64-v8a/libclash.h native-artifacts/jniLibs/arm64-v8a/
+          cp core/src/main/cpp/includes/arm64-v8a/bride.h native-artifacts/includes/arm64-v8a/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-arm64-v8a
+          path: native-artifacts
+
+  app:
+    name: App (debug APK)
+    needs: core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-arm64-v8a
+          path: native-artifacts
+
+      - name: Place native artifacts
+        run: |
+          mkdir -p core/src/main/jniLibs/arm64-v8a core/src/main/cpp/includes/arm64-v8a
+          cp native-artifacts/jniLibs/arm64-v8a/* core/src/main/jniLibs/arm64-v8a/
+          cp native-artifacts/includes/arm64-v8a/* core/src/main/cpp/includes/arm64-v8a/
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Assemble debug APK
+        run: ./gradlew :app:assembleDebug --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lclash-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
