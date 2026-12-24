@@ -72,7 +72,9 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
         jniLibs {
-            useLegacyPackaging = false
+            // Compress native libraries inside the APK (matches FlClash); the
+            // 60 MB libclash.so shrinks to ~20 MB in the downloaded package.
+            useLegacyPackaging = true
         }
     }
 
