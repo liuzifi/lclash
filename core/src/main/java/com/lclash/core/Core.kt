@@ -38,7 +38,7 @@ object Core {
             fd,
             object : TunInterface {
                 override fun protect(fd: Int) {
-                    protect(fd)
+                    protect.invoke(fd)
                 }
 
                 override fun resolverProcess(

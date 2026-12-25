@@ -160,7 +160,7 @@ func handleStopTun() {
 	}
 }
 
-func handleStartTun(callback unsafe.Pointer, fd int, stack, address, dns string) {
+func handleStartTun(callback unsafe.Pointer, fd int, stack, address, dns string) bool {
 	handleStopTun()
 	tunLock.Lock()
 	defer tunLock.Unlock()
@@ -170,7 +170,10 @@ func handleStartTun(callback unsafe.Pointer, fd int, stack, address, dns string)
 			limit:    semaphore.NewWeighted(4),
 		}
 		tunHandler.start(fd, stack, address, dns)
+		return tunHandler.listener != nil
 	}
+	releaseObject(callback)
+	return false
 }
 
 func handleUpdateDns(value string) {
@@ -223,7 +226,9 @@ func invokeMethod(callback unsafe.Pointer, paramsChar *C.char) {
 
 //export startTUN
 func startTUN(callback unsafe.Pointer, fd C.int, stackChar, addressChar, dnsChar *C.char) bool {
-	handleStartTun(callback, int(fd), takeCString(stackChar), takeCString(addressChar), takeCString(dnsChar))
+	if !handleStartTun(callback, int(fd), takeCString(stackChar), takeCString(addressChar), takeCString(dnsChar)) {
+		return false
+	}
 	if !isRunning {
 		handleStartListener()
 	} else {

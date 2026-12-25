@@ -11,7 +11,9 @@ JNIEXPORT void JNICALL
 Java_com_lclash_core_Core_startTun(JNIEnv *env, jobject thiz, jint fd, jobject cb,
                                          jstring stack, jstring address, jstring dns) {
     const auto interface = new_global(cb);
-    startTUN(interface, fd, get_string(stack), get_string(address), get_string(dns));
+    if (!startTUN(interface, fd, get_string(stack), get_string(address), get_string(dns))) {
+        env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), "TUN listener failed to start");
+    }
 }
 
 extern "C"
