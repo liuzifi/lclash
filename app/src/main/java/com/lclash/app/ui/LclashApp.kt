@@ -51,6 +51,8 @@ import com.lclash.app.ui.screens.ProxiesScreen
 import com.lclash.app.ui.screens.RulesScreen
 import com.lclash.app.ui.screens.ScriptsScreen
 import com.lclash.app.ui.screens.SettingsScreen
+import com.lclash.app.ui.screens.ToolsScreen
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -164,7 +166,17 @@ fun LclashApp(
         TabSpec("settings", Icons.Rounded.Settings, strings["tab.settings"], "settings.title"),
     )
 
-    BackHandler(enabled = subScreen != null) { subScreen = null }
+    val pages = rememberSaveableStateHolder()
+    var parentPage by rememberSaveable { mutableStateOf<String?>(null) }
+    fun back() {
+        subScreen = parentPage
+        parentPage = null
+    }
+    fun child(route: String) {
+        parentPage = subScreen
+        subScreen = route
+    }
+    BackHandler(enabled = subScreen != null) { back() }
 
     CompositionLocalProvider(LocalStrings provides strings) {
         Scaffold(
@@ -189,35 +201,37 @@ fun LclashApp(
                     .fillMaxSize()
                     .padding(padding),
             ) {
-                when (subScreen) {
-                    "scripts" -> ScriptsScreen(onBack = { subScreen = null })
-                    "rules" -> RulesScreen(onBack = { subScreen = null })
-                    "access" -> AccessControlScreen(onBack = { subScreen = null })
-                    "logs" -> LogsScreen(onBack = { subScreen = null })
-                    "dns" -> DnsScreen(onBack = { subScreen = null })
-                    "providers" -> ProvidersScreen(onBack = { subScreen = null })
-                    else -> when (selectedTab) {
+                pages.SaveableStateProvider(subScreen ?: "tab-$selectedTab") {
+                when (val route = subScreen) {
+                    "scripts" -> ScriptsScreen(onBack = ::back)
+                    "rules" -> RulesScreen(onBack = ::back)
+                    "access" -> AccessControlScreen(onBack = ::back)
+                    "logs" -> LogsScreen(onBack = ::back)
+                    "dns" -> DnsScreen(onBack = ::back)
+                    "providers" -> ProvidersScreen(onBack = ::back)
+                    null -> when (selectedTab) {
                         0 -> DashboardScreen(
                             runState = runState,
                             onStart = startVpn,
                             onStop = stopVpn,
                             onOpenTab = { selectedTab = it },
                         )
-                        1 -> ProxiesScreen(runState = runState, onOpenProfiles = { selectedTab = 2 })
+                        1 -> ProxiesScreen(runState = runState, onOpenProfiles = { selectedTab = 2 }, onProviders = { subScreen = "providers" })
                         2 -> ProfilesScreen(
                             onOpenScripts = { subScreen = "scripts" },
                             onOpenRules = { subScreen = "rules" },
                         )
                         3 -> ConnectionsScreen(runState = runState, onStart = startVpn)
-                        4 -> SettingsScreen(
-                            onOpenScripts = { subScreen = "scripts" },
-                            onOpenRules = { subScreen = "rules" },
-                            onOpenAccessControl = { subScreen = "access" },
-                            onOpenLogs = { subScreen = "logs" },
-                            onOpenDns = { subScreen = "dns" },
-                            onOpenProviders = { subScreen = "providers" },
-                        )
+                        4 -> ToolsScreen { subScreen = it }
+                        else -> Unit
                     }
+                    else -> SettingsScreen(
+                        page = route, onBack = ::back,
+                        onOpenScripts = { child("scripts") }, onOpenRules = { child("rules") },
+                        onOpenAccessControl = { child("access") }, onOpenLogs = { child("logs") },
+                        onOpenDns = { child("dns") }, onOpenProviders = { child("providers") },
+                    )
+                }
                 }
             }
         }

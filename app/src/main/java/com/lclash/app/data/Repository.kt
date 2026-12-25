@@ -77,13 +77,13 @@ class AppRepository(private val app: Application) {
                 }
                 fixActiveSelectionSync()
                 reloadAllSync()
+                geo.ensure(autoDownload = false)
             } catch (error: Throwable) {
                 GlobalState.log("Repository initialization failed: $error")
                 postMessage("初始化数据失败: ${error.message}")
             } finally {
                 ready.complete(Unit)
             }
-            runCatching { geo.ensure(autoDownload = _settings.value.geoAutoDownload) }
         }
     }
 
@@ -327,6 +327,7 @@ class AppRepository(private val app: Application) {
 
     /** Writes filesDir/config.yaml and returns the setup JSON for quickSetup. */
     suspend fun prepareCoreFiles(): String = withContext(Dispatchers.IO) {
+        ready.await()
         val id = activeProfileId().takeIf { it > 0 } ?: error("尚未选择配置")
         val effective = buildEffectiveConfig(id)
         File(app.filesDir, "config.yaml").writeText(effective)

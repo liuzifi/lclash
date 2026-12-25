@@ -24,6 +24,9 @@ class LclashApplication : Application() {
             AppGraph.repository.initialize()
             runCatching { AppGraph.controller.warmUpCore() }
                 .onFailure { GlobalState.log("Core warm-up skipped: $it") }
+            if (AppGraph.repository.settings.value.geoAutoDownload) {
+                AppGraph.repository.geo.ensure(autoDownload = true)
+            }
         }
     }
 }

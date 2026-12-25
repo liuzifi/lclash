@@ -60,7 +60,9 @@ object ConfigPipeline {
         config["socks-port"] = 0
         config["redir-port"] = 0
         config["tproxy-port"] = 0
-        if (config["mode"] !is String || (config["mode"] as String).isBlank()) {
+        if (settings.outboundMode.isNotBlank()) {
+            config["mode"] = settings.outboundMode
+        } else if (config["mode"] !is String || (config["mode"] as String).isBlank()) {
             config["mode"] = "rule"
         }
         val logLevel = settings.logLevel.lowercase()

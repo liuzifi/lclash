@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -91,6 +98,9 @@ fun ProfilesScreen(
     val activeId = settings.activeProfileId
 
     var showAddDialog by remember { mutableStateOf(false) }
+    var addMenu by remember { mutableStateOf(false) }
+    var moreMenu by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
     var editingProfile by remember { mutableStateOf<Profile?>(null) }
     var deletingProfile by remember { mutableStateOf<Profile?>(null) }
     var scriptProfile by remember { mutableStateOf<Profile?>(null) }
@@ -157,27 +167,30 @@ fun ProfilesScreen(
         ScreenHeader(
             title = strings["profiles.title"],
             actions = {
-                IconButton(onClick = onOpenScripts) {
-                    Icon(Icons.Rounded.Code, contentDescription = strings["profiles.menu.scripts"])
-                }
-                IconButton(onClick = onOpenRules) {
-                    Icon(Icons.Rounded.Rule, contentDescription = strings["profiles.menu.rules"])
-                }
-                IconButton(onClick = { showAddDialog = true }) {
+                IconButton(onClick = {
+                    val index = profiles.indexOfFirst { it.id == activeId }
+                    if (index >= 0) scope.launch { listState.animateScrollToItem(index) }
+                }) { Icon(Icons.Rounded.MyLocation, strings["profiles.locate"]) }
+                IconButton(onClick = { addMenu = true }) {
                     Icon(Icons.Rounded.Add, contentDescription = strings["profiles.add"])
+                }
+                Box {
+                    IconButton(onClick = { moreMenu = true }) { Icon(Icons.Rounded.MoreVert, strings["tools.more"]) }
+                    DropdownMenu(moreMenu, { moreMenu = false }) {
+                        DropdownMenuItem(text = { Text(strings["profiles.menu.scripts"]) }, onClick = { moreMenu = false; onOpenScripts() })
+                        DropdownMenuItem(text = { Text(strings["profiles.menu.rules"]) }, onClick = { moreMenu = false; onOpenRules() })
+                    }
                 }
             },
         )
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            AssistChip(
+        if (addMenu) AlertDialog(onDismissRequest = { addMenu = false }, title = { Text(strings["profiles.add"]) },
+            confirmButton = { TextButton(onClick = { addMenu = false }) { Text(strings["common.cancel"]) } }, text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+            TextButton(onClick = { addMenu = false; showAddDialog = true }) { Text("URL / YAML") }
+            TextButton(
                 onClick = {
+                    addMenu = false
                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                     val text = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
                     if (text.isNullOrBlank()) {
@@ -186,17 +199,11 @@ fun ProfilesScreen(
                         importLinkOrYaml(text)
                     }
                 },
-                label = { Text(strings["profiles.fromClipboard"]) },
-            )
-            AssistChip(
-                onClick = { fileLauncher.launch(arrayOf("*/*")) },
-                label = { Text(strings["profiles.fromFile"]) },
-            )
-            AssistChip(
-                onClick = { qrLauncher.launch(arrayOf("image/*")) },
-                label = { Text(strings["profiles.scanQr"]) },
-            )
-        }
+            ) { Text(strings["profiles.fromClipboard"]) }
+            TextButton(onClick = { addMenu = false; fileLauncher.launch(arrayOf("*/*")) }) { Text(strings["profiles.fromFile"]) }
+            TextButton(onClick = { addMenu = false; qrLauncher.launch(arrayOf("image/*")) }) { Text(strings["profiles.scanQr"]) }
+            }
+        })
 
         if (profiles.isEmpty()) {
             Column(
@@ -214,6 +221,7 @@ fun ProfilesScreen(
             }
         } else {
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),

@@ -48,6 +48,8 @@ data class AppSettings(
     val language: String = "system",
     val vpnEnable: Boolean = true,
     val mixedPort: Int = 7890,
+    val outboundMode: String = "",
+    val dashboardCards: List<String> = listOf("profile", "speed", "mode", "traffic", "memory", "quick"),
     val allowLan: Boolean = false,
     val ipv6: Boolean = false,
     val systemProxy: Boolean = true,
@@ -113,6 +115,8 @@ class SettingsStore(context: Context) {
         put("language", s.language)
         put("vpnEnable", s.vpnEnable)
         put("mixedPort", s.mixedPort)
+        put("outboundMode", s.outboundMode)
+        put("dashboardCards", JSONArray(s.dashboardCards))
         put("allowLan", s.allowLan)
         put("ipv6", s.ipv6)
         put("systemProxy", s.systemProxy)
@@ -181,6 +185,9 @@ class SettingsStore(context: Context) {
             language = json.optString("language", defaults.language),
             vpnEnable = json.optBoolean("vpnEnable", defaults.vpnEnable),
             mixedPort = json.optInt("mixedPort", defaults.mixedPort).coerceIn(1, 65535),
+            outboundMode = json.optString("outboundMode", "").takeIf { it in listOf("rule", "global", "direct") }.orEmpty(),
+            dashboardCards = json.optJSONArray("dashboardCards")?.toStringList()?.distinct()
+                ?.filter { it in defaults.dashboardCards }?.ifEmpty { defaults.dashboardCards } ?: defaults.dashboardCards,
             allowLan = json.optBoolean("allowLan", defaults.allowLan),
             ipv6 = json.optBoolean("ipv6", defaults.ipv6),
             systemProxy = json.optBoolean("systemProxy", defaults.systemProxy),

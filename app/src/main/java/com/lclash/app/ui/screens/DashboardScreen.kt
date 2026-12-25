@@ -1,389 +1,206 @@
 package com.lclash.app.ui.screens
 
 import android.os.SystemClock
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Article
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.Lan
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lclash.app.AppGraph
+import com.lclash.app.data.AppSettings
 import com.lclash.app.service.RunState
 import com.lclash.app.ui.LocalStrings
-import com.lclash.app.ui.components.ScreenHeader
-import com.lclash.app.ui.components.SectionCard
-import com.lclash.app.ui.components.formatBytes
-import com.lclash.app.ui.components.formatDuration
+import com.lclash.app.ui.components.*
 import com.lclash.core.CoreBridge
 import com.lclash.service.models.Traffic
 import com.lclash.service.models.requestCoreTraffic
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.*
+import org.json.JSONObject
 
 @Composable
-fun DashboardScreen(
-    runState: RunState,
-    onStart: () -> Unit,
-    onStop: () -> Unit,
-    onOpenTab: (Int) -> Unit,
-) {
+fun DashboardScreen(runState: RunState, onStart: () -> Unit, onStop: () -> Unit, onOpenTab: (Int) -> Unit) {
     val strings = LocalStrings.current
     val repository = AppGraph.repository
+    val controller = AppGraph.controller
     val settings by repository.settings.collectAsStateWithLifecycle()
     val profiles by repository.profiles.collectAsStateWithLifecycle()
-    val startedAt by AppGraph.controller.startedAt.collectAsStateWithLifecycle()
-
-    val active = profiles.firstOrNull { it.id == settings.activeProfileId } ?: profiles.firstOrNull()
+    val startedAt by controller.startedAt.collectAsStateWithLifecycle()
+    val error by controller.lastError.collectAsStateWithLifecycle()
+    val active = profiles.firstOrNull { it.id == settings.activeProfileId }
     val started = runState == RunState.STARTED
     val busy = runState == RunState.STARTING || runState == RunState.STOPPING
-
-    var speed by remember { mutableStateOf(Traffic()) }
-    var total by remember { mutableStateOf(Traffic()) }
-    var memory by remember { mutableStateOf(0L) }
-    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-
+    val scope = rememberCoroutineScope()
+    var changing by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    var history by remember(runState) { mutableStateOf(emptyList<Traffic>()) }
+    var total by remember(runState) { mutableStateOf(Traffic()) }
+    var memory by remember(runState) { mutableLongStateOf(0L) }
+    var now by remember(runState) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    val speed = history.lastOrNull() ?: Traffic()
     LaunchedEffect(runState, settings.onlyStatisticsProxy) {
-        if (runState != RunState.STARTED) {
-            speed = Traffic()
-            return@LaunchedEffect
-        }
-        while (isActive) {
-            val (nextSpeed, nextTotal, nextMemory) = withContext(Dispatchers.IO) {
+        while (started && isActive) {
+            now = SystemClock.elapsedRealtime()
+            withContext(Dispatchers.IO) {
                 val s = requestCoreTraffic(total = false, onlyStatisticsProxy = settings.onlyStatisticsProxy)
                 val t = requestCoreTraffic(total = true, onlyStatisticsProxy = settings.onlyStatisticsProxy)
-                val m = runCatching {
-                    CoreBridge.invoke("getMemory")?.let { org.json.JSONObject(it).optLong("result") } ?: 0L
-                }.getOrDefault(0L)
+                val m = runCatching { withTimeoutOrNull(900) {
+                    CoreBridge.invoke("getMemory")?.let { JSONObject(it).optLong("result") }
+                } }.getOrNull() ?: 0L
                 Triple(s, t, m)
+            }.let { (s, t, m) ->
+                history = history.takeLast(39) + s
+                total = t
+                memory = m
             }
-            speed = nextSpeed
-            total = nextTotal
-            memory = nextMemory
-            now = SystemClock.elapsedRealtime()
-            delay(1000L)
+            delay(1000)
         }
     }
-
-    val statusText = when (runState) {
-        RunState.STOPPED -> strings["dash.state.stopped"]
-        RunState.STARTING -> strings["dash.state.starting"]
-        RunState.STARTED -> strings["dash.state.started"]
-        RunState.STOPPING -> strings["dash.state.stopping"]
+    val titles = mapOf("profile" to strings["dash.currentProfile"], "speed" to strings["dash.speed"],
+        "mode" to strings["dash.mode"], "traffic" to strings["dash.total"], "memory" to strings["dash.memory"], "quick" to strings["dash.quick"])
+    Box(Modifier.fillMaxSize()) {
+        Column {
+            ScreenHeader(strings["dash.title"], actions = {
+                IconButton(onClick = { editing = true }) { Icon(Icons.Rounded.Edit, strings["dash.edit"]) }
+            })
+            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+                val columns = when { maxWidth >= 840.dp -> 3; maxWidth >= 340.dp -> 2; else -> 1 }
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, maxLines = 4, overflow = TextOverflow.Ellipsis) }
+                    for (row in settings.dashboardCards.chunked(columns)) {
+                        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            for (id in row) {
+                                val icon = when (id) {
+                                    "profile" -> Icons.Rounded.Article
+                                    "speed" -> Icons.Rounded.ShowChart
+                                    "mode" -> Icons.Rounded.CallSplit
+                                    "traffic" -> Icons.Rounded.DataUsage
+                                    "memory" -> Icons.Rounded.Memory
+                                    else -> Icons.Rounded.Tune
+                                }
+                                val tab = when (id) { "profile" -> 2; "traffic", "speed" -> 3; else -> null }
+                                DashboardTile(titles.getValue(id), icon, Modifier.weight(1f).fillMaxHeight()
+                                    .then(if (tab != null) Modifier.clickable { onOpenTab(tab) } else Modifier)) {
+                                    when (id) {
+                                        "profile" -> {
+                                            Text(active?.label ?: strings["dash.noProfile"], style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            Text(active?.url?.let { android.net.Uri.parse(it).host } ?: strings["profiles.local"], style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            active?.subscription?.takeIf { it.total > 0 }?.let {
+                                                LinearProgressIndicator(progress = { (it.used.toFloat() / it.total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                                                Text("${formatBytes(it.used)} / ${formatBytes(it.total)}", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                        "speed" -> {
+                                            Text("↑ ${formatBytes(speed.up)}/s", color = MaterialTheme.colorScheme.tertiary)
+                                            Text("↓ ${formatBytes(speed.down)}/s", color = MaterialTheme.colorScheme.primary)
+                                            SpeedChart(history)
+                                        }
+                                        "mode" -> for (mode in listOf("", "rule", "global", "direct")) {
+                                            Row(Modifier.fillMaxWidth().clickable(enabled = !changing && !busy) {
+                                                if (settings.outboundMode == mode) return@clickable
+                                                changing = true
+                                                scope.launch {
+                                                    val old = settings.outboundMode
+                                                    try {
+                                                        repository.updateSettings { it.copy(outboundMode = mode) }
+                                                        if (!controller.reloadConfig()) repository.updateSettings { it.copy(outboundMode = old) }
+                                                    } finally { changing = false }
+                                                }
+                                            }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                RadioButton(settings.outboundMode == mode, null)
+                                                Spacer(Modifier.width(10.dp))
+                                                Text(strings[if (mode.isEmpty()) "common.default" else "dash.$mode"])
+                                            }
+                                        }
+                                        "traffic" -> {
+                                            Text("↑ ${formatBytes(total.up)}", style = MaterialTheme.typography.titleMedium)
+                                            Text("↓ ${formatBytes(total.down)}", style = MaterialTheme.typography.titleMedium)
+                                            Spacer(Modifier.height(12.dp))
+                                            Text(strings["dash.uptime"], style = MaterialTheme.typography.labelMedium)
+                                            Text(formatDuration(if (started) (now - startedAt).coerceAtLeast(0L) else 0L))
+                                        }
+                                        "memory" -> {
+                                            Text(if (memory > 0) formatBytes(memory) else "—", style = MaterialTheme.typography.titleLarge)
+                                            Text(strings["dash.state.${runState.name.lowercase()}"], style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        "quick" -> for (index in listOf(1, 4)) {
+                                            TextButton(onClick = { onOpenTab(index) }) { Text(strings[if (index == 1) "tab.proxies" else "tab.settings"]) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(88.dp))
+                }
+            }
+        }
+        FloatingActionButton(onClick = { if (!busy) { if (started) onStop() else onStart() } },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
+            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (busy) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                else Icon(if (started) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, strings[if (started) "dash.stop" else "dash.start"])
+                if (started) Text(formatDuration((now - startedAt).coerceAtLeast(0L)), Modifier.padding(start = 8.dp))
+            }
+        }
     }
-    val statusHint = if (started) strings["dash.hint.started"] else strings["dash.hint.stopped"]
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(bottom = 24.dp),
-    ) {
-        ScreenHeader(title = strings["dash.title"])
-
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            ElevatedCard(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(28.dp),
-                colors = CardDefaults.elevatedCardColors(
-                    containerColor = if (started) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                    },
-                ),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+    if (editing) {
+        var cards by remember { mutableStateOf(settings.dashboardCards) }
+        AlertDialog(onDismissRequest = { editing = false }, title = { Text(strings["dash.edit"]) }, text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                for (id in cards + (titles.keys - cards.toSet())) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.Shield,
-                            contentDescription = null,
-                            modifier = Modifier.size(28.dp),
-                            tint = if (started) MaterialTheme.colorScheme.onPrimaryContainer
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = statusText,
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (started) MaterialTheme.colorScheme.onPrimaryContainer
-                            else MaterialTheme.colorScheme.onSurface,
-                        )
-                        if (busy) {
-                            Spacer(Modifier.width(12.dp))
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        }
-                    }
-                    Text(
-                        text = statusHint,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (started) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Button(
-                        onClick = { if (started) onStop() else onStart() },
-                        enabled = !busy,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (started) MaterialTheme.colorScheme.error
-                            else MaterialTheme.colorScheme.primary,
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = if (started) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                            contentDescription = null,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (started) strings["dash.stop"] else strings["dash.start"],
-                            style = MaterialTheme.typography.titleMedium,
-                        )
+                        Checkbox(id in cards, { cards = if (it) cards + id else cards - id })
+                        Text(titles.getValue(id), Modifier.weight(1f))
+                        IconButton(enabled = cards.indexOf(id) > 0, onClick = {
+                            val index = cards.indexOf(id)
+                            cards = cards.toMutableList().apply { add(index - 1, removeAt(index)) }
+                        }) { Icon(Icons.Rounded.KeyboardArrowUp, strings["dash.move"]) }
                     }
                 }
+                TextButton(onClick = { cards = AppSettings().dashboardCards }) { Text(strings["common.default"]) }
             }
+        }, confirmButton = { TextButton(enabled = cards.isNotEmpty(), onClick = {
+            repository.updateSettings { it.copy(dashboardCards = cards) }; editing = false
+        }) { Text(strings["common.save"]) } }, dismissButton = { TextButton(onClick = { editing = false }) { Text(strings["common.cancel"]) } })
+    }
+}
 
-            if (started) {
-                SectionCard(title = null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        StatCell(
-                            modifier = Modifier.weight(1.2f),
-                            label = strings["dash.speed"],
-                            value = "${formatBytes(speed.up)}/s",
-                            secondary = "${formatBytes(speed.down)}/s",
-                            primaryIsUpload = true,
-                        )
-                        StatCell(
-                            modifier = Modifier.weight(1f),
-                            label = strings["dash.total"],
-                            value = formatBytes(total.up),
-                            secondary = formatBytes(total.down),
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        StatCell(
-                            modifier = Modifier.weight(1f),
-                            label = strings["dash.uptime"],
-                            value = formatDuration(now - startedAt),
-                        )
-                        StatCell(
-                            modifier = Modifier.weight(1f),
-                            label = strings["dash.memory"],
-                            value = if (memory > 0) formatBytes(memory) else "-",
-                        )
-                    }
-                }
+@Composable
+private fun DashboardTile(title: String, icon: ImageVector, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Card(modifier, shape = MaterialTheme.shapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(icon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                Text(title, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-
-            SectionCard {
-                Text(
-                    text = strings["dash.currentProfile"],
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (active != null) {
-                    Text(
-                        text = active.label,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    val detail = when {
-                        active.url.isNotBlank() -> android.net.Uri.parse(active.url).host ?: active.url
-                        else -> strings["profiles.local"]
-                    }
-                    Text(
-                        text = detail,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    active.subscription?.let { info ->
-                        if (info.total > 0) {
-                            val used = info.used
-                            Text(
-                                text = strings.format("profiles.trafficUsed", formatBytes(used), formatBytes(info.total)),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                } else {
-                    Text(
-                        text = strings["dash.noProfile"],
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                QuickTile(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Rounded.SwapHoriz,
-                    label = strings["dash.quickProxies"],
-                    onClick = { onOpenTab(1) },
-                )
-                QuickTile(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Rounded.Article,
-                    label = strings["dash.quickProfiles"],
-                    onClick = { onOpenTab(2) },
-                )
-                QuickTile(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Rounded.Lan,
-                    label = strings["dash.quickConnections"],
-                    onClick = { onOpenTab(3) },
-                )
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(top = 4.dp, start = 4.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Bolt,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "mihomo core · arm64-v8a · ${if (settings.ipv6) "IPv6" else "IPv4"}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            Spacer(Modifier.height(4.dp))
+            content()
         }
     }
 }
 
 @Composable
-private fun StatCell(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-    secondary: String? = null,
-    primaryIsUpload: Boolean = false,
-) {
-    Column(modifier = modifier) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = if (primaryIsUpload) "↑ $value" else value,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (secondary != null) {
-            Text(
-                text = "↓ $secondary",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-private fun QuickTile(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    ElevatedCard(
-        modifier = modifier.clickable(onClick = onClick),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        ),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 16.dp, horizontal = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+private fun SpeedChart(history: List<Traffic>) {
+    val colors = MaterialTheme.colorScheme
+    Canvas(Modifier.fillMaxWidth().height(38.dp)) {
+        val peak = (history.maxOfOrNull { maxOf(it.up, it.down) } ?: 0L).coerceAtLeast(1L)
+        drawLine(colors.outlineVariant, Offset(0f, size.height), Offset(size.width, size.height))
+        for (i in 1 until history.size) {
+            fun point(index: Int, value: Long) = Offset(size.width * (40 - history.size + index) / 39f, size.height * (1f - value.toFloat() / peak))
+            drawLine(colors.tertiary, point(i-1, history[i-1].up), point(i, history[i].up), 2.dp.toPx())
+            drawLine(colors.primary, point(i-1, history[i-1].down), point(i, history[i].down), 2.dp.toPx())
         }
     }
 }

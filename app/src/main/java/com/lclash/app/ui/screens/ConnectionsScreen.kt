@@ -18,6 +18,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Sort
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
@@ -77,6 +81,9 @@ fun ConnectionsScreen(
     var snapshot by remember { mutableStateOf(ConnectionSnapshotUi()) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var actionBusy by remember { mutableStateOf(false) }
+    var search by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var byTraffic by rememberSaveable { mutableStateOf(false) }
 
     suspend fun refresh() {
         val next = withContext(Dispatchers.IO) { loadConnections() }
@@ -105,6 +112,10 @@ fun ConnectionsScreen(
             },
             actions = {
                 if (started) {
+                    IconButton(onClick = { search = !search; query = "" }) { Icon(Icons.Rounded.Search, strings["common.search"]) }
+                    IconButton(onClick = { byTraffic = !byTraffic }) {
+                        Icon(Icons.Rounded.Sort, strings["dash.total"], tint = if (byTraffic) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     IconButton(enabled = !actionBusy, onClick = {
                         actionBusy = true
                         scope.launch {
@@ -157,6 +168,14 @@ fun ConnectionsScreen(
             return@Column
         }
 
+        if (search) OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            singleLine = true, placeholder = { Text(strings["common.search"]) }, shape = MaterialTheme.shapes.extraLarge)
+        val visible = remember(snapshot, query, byTraffic) {
+            val filtered = snapshot.connections.filter { c ->
+                query.isBlank() || listOf(c.destination, c.source, c.rule, c.chains, c.network).any { it.contains(query.trim(), true) }
+            }
+            if (byTraffic) filtered.sortedByDescending { it.upload + it.download } else filtered
+        }
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
@@ -196,7 +215,7 @@ fun ConnectionsScreen(
                 }
             }
 
-            if (snapshot.connections.isEmpty()) {
+            if (visible.isEmpty()) {
                 item(key = "empty") {
                     Box(
                         modifier = Modifier
@@ -205,7 +224,7 @@ fun ConnectionsScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = strings["connections.empty"],
+                            text = strings[if (query.isBlank()) "connections.empty" else "common.noneFound"],
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -213,7 +232,7 @@ fun ConnectionsScreen(
                 }
             }
 
-            items(snapshot.connections, key = { it.id }) { connection ->
+            items(visible, key = { it.id }) { connection ->
                 ConnectionCard(
                     connection = connection,
                     now = now,

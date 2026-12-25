@@ -205,8 +205,7 @@ fun DnsScreen(onBack: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     scope.launch {
-                        controller.reloadConfig()
-                        repository.postMessage(strings["settings.reloaded"])
+                        if (controller.reloadConfig()) repository.postMessage(strings["settings.reloaded"])
                     }
                 },
             ) {

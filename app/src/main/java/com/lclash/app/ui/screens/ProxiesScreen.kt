@@ -1,6 +1,14 @@
 package com.lclash.app.ui.screens
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.key
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -68,6 +76,7 @@ import org.json.JSONObject
 fun ProxiesScreen(
     runState: RunState,
     onOpenProfiles: () -> Unit,
+    onProviders: () -> Unit,
 ) {
     val strings = LocalStrings.current
     val repository = AppGraph.repository
@@ -78,6 +87,12 @@ fun ProxiesScreen(
     var groups by remember { mutableStateOf<List<ProxyGroupUi>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     val testing = remember { mutableStateMapOf<String, Boolean>() }
+    var tabbed by rememberSaveable { mutableStateOf(true) }
+    var active by rememberSaveable(settings.activeProfileId) { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
+    var search by rememberSaveable { mutableStateOf(false) }
+    var sort by rememberSaveable { mutableStateOf("common.default") }
+    var menu by remember { mutableStateOf(false) }
 
     suspend fun refresh() {
         loading = true
@@ -135,12 +150,35 @@ fun ProxiesScreen(
                 if (loading) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                 }
-                IconButton(onClick = { scope.launch { refresh() } }) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = strings["common.refresh"])
+                IconButton(onClick = { search = !search; query = "" }) { Icon(Icons.Rounded.Search, strings["common.search"]) }
+                IconButton(onClick = { tabbed = !tabbed }) { Icon(if (tabbed) Icons.Rounded.ViewList else Icons.Rounded.GridView, strings["proxies.layout"]) }
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, strings["tools.more"]) }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        for (option in listOf("common.default", "common.name", "proxies.delay")) {
+                            DropdownMenuItem(text = { Text("${strings["common.sort"]} · ${strings[option]}") },
+                                leadingIcon = { RadioButton(sort == option, null) }, onClick = { sort = option; menu = false })
+                        }
+                        DropdownMenuItem(text = { Text(strings["settings.providers"]) }, onClick = { menu = false; onProviders() })
+                        DropdownMenuItem(text = { Text(strings["common.refresh"]) }, onClick = { menu = false; scope.launch { refresh() } })
+                        DropdownMenuItem(text = { Text(strings["proxies.clearDelays"]) }, onClick = { menu = false; CoreEvents.clearDelays() })
+                    }
                 }
             },
         )
 
+        if (search) OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            singleLine = true, placeholder = { Text(strings["common.search"]) }, shape = MaterialTheme.shapes.extraLarge)
+        val visible = remember(groups, query, sort, delays) {
+            groups.map { group ->
+                val nodes = group.options.filter { it.name.contains(query.trim(), true) || it.type.contains(query.trim(), true) }
+                group.copy(options = when (sort) {
+                    "common.name" -> nodes.sortedBy { it.name.lowercase() }
+                    "proxies.delay" -> nodes.sortedBy { (delays[it.name] ?: it.delay)?.takeIf { ms -> ms > 0 } ?: Int.MAX_VALUE }
+                    else -> nodes
+                })
+            }
+        }
         if (groups.isEmpty() && !loading) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(
@@ -160,6 +198,44 @@ fun ProxiesScreen(
                     )
                     OutlinedButton(onClick = onOpenProfiles) {
                         Text(strings["tab.profiles"])
+                    }
+                }
+            }
+        } else if (tabbed && visible.isNotEmpty()) {
+            val current = visible.firstOrNull { it.name == active } ?: visible.first()
+            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp)) {
+                items(visible, key = { it.name }) { group ->
+                    Tab(selected = group.name == current.name, onClick = { active = group.name },
+                        text = { Text(group.name, maxLines = 1) }, modifier = Modifier.width(132.dp))
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("${current.type} · ${current.options.size} ${strings["proxies.nodes"]}\n${current.now}", Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                TextButton(onClick = { testGroup(current) }, enabled = current.options.isNotEmpty() && testing[current.name] != true) {
+                    Text(strings[if (testing[current.name] == true) "proxies.testing" else "proxies.testGroup"])
+                }
+            }
+            if (current.options.isEmpty()) Text(strings["common.noneFound"], Modifier.padding(24.dp))
+            key(current.name, query) {
+                LazyVerticalGrid(columns = GridCells.Adaptive(148.dp), contentPadding = PaddingValues(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(current.options) { node ->
+                        val selected = node.name == current.now
+                        val ms = delays[node.name] ?: node.delay
+                        Card(onClick = { select(current, node) }, colors = CardDefaults.cardColors(containerColor =
+                            if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer)) {
+                            Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                                Text(node.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (selected) Icon(Icons.Rounded.Check, strings["proxies.selected"], Modifier.size(16.dp))
+                                    Text(node.type, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                                    TextButton(onClick = { scope.launch { measureDelay(node.name, settings.testUrl) } }, contentPadding = PaddingValues(0.dp)) {
+                                        Text(when { ms == null -> strings["proxies.testGroup"]; ms <= 0 -> strings["proxies.timeout"]; else -> "$ms ms" }, style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -196,7 +272,7 @@ fun ProxiesScreen(
                         )
                     }
                 }
-                items(groups, key = { it.name }) { group ->
+                items(visible, key = { it.name }) { group ->
                     ProxyGroupCard(
                         group = group,
                         delays = delays,

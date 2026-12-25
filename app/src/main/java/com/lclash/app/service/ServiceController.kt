@@ -104,21 +104,20 @@ class ServiceController(private val app: Application) {
         stateMutex.withLock {
             if (_runState.value != RunState.STOPPED) return@withLock
             runCatching { applyCoreConfig() }
-                .onFailure { GlobalState.log("Core warm-up failed: $it") }
+                .onFailure { _lastError.value = it.message ?: it.javaClass.simpleName }
         }
     }
 
     /** Re-applies the active profile/rules/scripts without restarting the TUN. */
-    suspend fun reloadConfig() {
-        stateMutex.withLock {
+    suspend fun reloadConfig(): Boolean = stateMutex.withLock {
             val state = _runState.value
-            if (state == RunState.STOPPING) return@withLock
+            if (state == RunState.STOPPING) return@withLock false
             runCatching { applyCoreConfig() }
+                .onSuccess { _lastError.value = null }
                 .onFailure {
-                    GlobalState.log("Config reload failed: $it")
+                    _lastError.value = it.message ?: it.javaClass.simpleName
                     AppGraph.repository.postMessage("配置重载失败: ${it.message ?: it.javaClass.simpleName}")
-                }
-        }
+                }.isSuccess
     }
     private suspend fun applyCoreConfig() = withContext(Dispatchers.IO) {
         AppGraph.repository.prepareCoreFiles()
@@ -160,7 +159,7 @@ class ServiceController(private val app: Application) {
             GlobalState.log("Lclash VPN started")
             Result.success(Unit)
         } catch (error: Throwable) {
-            GlobalState.log("Start failed: $error")
+            GlobalState.log("Start failed: ${error.javaClass.simpleName}")
             runCatching { boundService?.stop() }
             boundService = null
             releaseConnection()

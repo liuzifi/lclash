@@ -17,6 +17,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -57,7 +62,62 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
+fun ToolsScreen(open: (String) -> Unit) {
+    val strings = LocalStrings.current
+    var query by rememberSaveable { mutableStateOf("") }
+    val sections = listOf(
+        "tools.more" to listOf(
+            Triple("settings.geo", Icons.Rounded.Public, "settings.geo"),
+            Triple("settings.logs", Icons.Rounded.ReceiptLong, "logs"),
+            Triple("settings.providers", Icons.Rounded.CloudDownload, "providers"),
+        ),
+        "settings.title" to listOf(
+            Triple("settings.general", Icons.Rounded.Palette, "settings.general"),
+            Triple("settings.backup", Icons.Rounded.Backup, "settings.backup"),
+            Triple("settings.accessControl", Icons.Rounded.Apps, "access"),
+            Triple("settings.core", Icons.Rounded.Tune, "settings.core"),
+            Triple("settings.network", Icons.Rounded.VpnKey, "settings.network"),
+            Triple("settings.dnsSettings", Icons.Rounded.Dns, "dns"),
+            Triple("settings.rules", Icons.Rounded.Rule, "rules"),
+            Triple("settings.scripts", Icons.Rounded.Code, "scripts"),
+            Triple("settings.advanced", Icons.Rounded.Settings, "settings.advanced"),
+            Triple("settings.about", Icons.Rounded.Info, "settings.about"),
+        ),
+    )
+    val aliases = mapOf("settings.general" to listOf("settings.theme", "settings.language"),
+        "settings.core" to listOf("settings.customUserAgent", "settings.logLevel", "settings.customHosts", "settings.unifiedDelay", "settings.tcpConcurrent"),
+        "settings.network" to listOf("settings.mixedPort", "settings.systemProxy", "settings.allowBypass", "settings.testUrl", "settings.bypassDomain"),
+        "settings.backup" to listOf("settings.webdavUrl", "settings.undoRestore"),
+        "settings.advanced" to listOf("settings.reloadCore"))
+    Column(Modifier.fillMaxSize()) {
+        ScreenHeader(strings["tools.title"])
+        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            singleLine = true, shape = MaterialTheme.shapes.extraLarge, placeholder = { Text(strings["common.search"]) },
+            leadingIcon = { Icon(Icons.Rounded.Search, null) })
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp)) {
+            var found = false
+            for ((heading, entries) in sections) {
+                val matches = entries.filter { (key, _, _) ->
+                    (aliases[key].orEmpty() + key).any { strings[it].contains(query.trim(), true) }
+                }
+                if (matches.isEmpty()) continue
+                found = true
+                Text(strings[heading], Modifier.padding(start = 18.dp, top = 20.dp, bottom = 6.dp),
+                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                for ((key, icon, route) in matches) {
+                    ListItem(headlineContent = { Text(strings[key]) }, leadingContent = { Icon(icon, null) },
+                        trailingContent = { Icon(Icons.Rounded.ChevronRight, null) }, modifier = Modifier.clickable { open(route) })
+                }
+            }
+            if (!found) Text(strings["common.noneFound"], Modifier.padding(24.dp))
+        }
+    }
+}
+
+@Composable
 fun SettingsScreen(
+    page: String,
+    onBack: () -> Unit,
     onOpenScripts: () -> Unit,
     onOpenRules: () -> Unit,
     onOpenAccessControl: () -> Unit,
@@ -141,14 +201,14 @@ fun SettingsScreen(
             .verticalScroll(rememberScrollState())
             .padding(bottom = 24.dp),
     ) {
-        ScreenHeader(title = strings["settings.title"])
+        ScreenHeader(title = strings[page], onBack = onBack)
 
         Column(
             modifier = Modifier.padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // ----------------------------------------------------- general
-            SectionCard(title = strings["settings.general"]) {
+            if (page == "settings.general") SectionCard {
                 Text(
                     text = strings["settings.theme"],
                     style = MaterialTheme.typography.labelMedium,
@@ -180,7 +240,7 @@ fun SettingsScreen(
             }
 
             // ----------------------------------------------------- network
-            SectionCard(title = strings["settings.network"]) {
+            if (page == "settings.network") SectionCard {
                 ClickRow(
                     title = strings["settings.mixedPort"],
                     subtitle = settings.mixedPort.toString(),
@@ -267,7 +327,8 @@ fun SettingsScreen(
             }
 
             // ----------------------------------------------------- core config
-            SectionCard(title = strings["settings.core"]) {
+            if (page == "settings.core") SectionCard {
+                ClickRow(title = strings["settings.customUserAgent"], subtitle = settings.effectiveUserAgent(), onClick = { editingUserAgent = true })
                 Text(
                     text = strings["settings.logLevel"],
                     style = MaterialTheme.typography.labelMedium,
@@ -325,7 +386,7 @@ fun SettingsScreen(
             }
 
             // ----------------------------------------------------- overrides
-            SectionCard(title = strings["settings.scripts"]) {
+            if (page == "settings.advanced") SectionCard {
                 ClickRow(
                     title = strings["settings.scripts"],
                     subtitle = strings["settings.scriptsHint"],
@@ -344,7 +405,7 @@ fun SettingsScreen(
             }
 
             // ----------------------------------------------------- GEO
-            SectionCard(title = strings["settings.geo"]) {
+            if (page == "settings.geo") SectionCard {
                 SwitchRow(
                     title = strings["settings.geoAuto"],
                     checked = settings.geoAutoDownload,
@@ -407,7 +468,7 @@ fun SettingsScreen(
             }
 
             // ----------------------------------------------------- backup
-            SectionCard(title = strings["settings.backup"]) {
+            if (page == "settings.backup") SectionCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -581,19 +642,13 @@ fun SettingsScreen(
             }
 
             // ----------------------------------------------------- advanced
-            SectionCard(title = strings["settings.advanced"]) {
-                ClickRow(
-                    title = strings["settings.customUserAgent"],
-                    subtitle = settings.effectiveUserAgent(),
-                    onClick = { editingUserAgent = true },
-                )
+            if (page == "settings.advanced") SectionCard {
                 ClickRow(
                     title = strings["settings.reloadCore"],
                     subtitle = strings["settings.reloadCoreHint"],
                     onClick = {
                         scope.launch {
-                            controller.reloadConfig()
-                            repository.postMessage(strings["settings.reloaded"])
+                            if (controller.reloadConfig()) repository.postMessage(strings["settings.reloaded"])
                         }
                     },
                 )
@@ -605,7 +660,7 @@ fun SettingsScreen(
             }
 
             // ----------------------------------------------------- about
-            SectionCard(title = strings["settings.about"]) {
+            if (page == "settings.about") SectionCard {
                 LabeledValue(strings["settings.version"], BuildConfig.VERSION_NAME)
                 LabeledValue(strings["settings.coreArch"], "arm64-v8a · mihomo")
             }
