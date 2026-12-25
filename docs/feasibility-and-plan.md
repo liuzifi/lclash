@@ -410,3 +410,38 @@ lclash/
 - [ ] 测 FlClash 基线并写入 `docs/baseline.md`。
 - [ ] 下一步进入 P1（VpnService 与生命周期移植）。
 
+### 2026-12-25 · P1–P5 实现、CI 验证与发布准备
+
+已完成（已提交并推送至 `liuzifi/lclash` `main`）：
+
+- **P1**：`:service` 原生服务层（`VpnService`、`ProxyService`、`GlobalState`、`ServiceConfig`、通知/网络观察/挂起模块、模型）；`:app` 的 `ServiceController`（Mutex 串行状态机、`quickSetup`、`start/stop/reloadConfig`、请求收敛）、`LclashApplication`、`CoreEvents`、`ServiceBroadcastReceiver`、`QuickActionActivity`（START/STOP/TOGGLE）、`TileService`、`MainActivity`（深链 + Compose 入口）、Manifest 与主题。
+- **P2**：SQLite 六表 `LclashDatabase`（`profiles`/`proxy_groups`/`rules`/`profile_rule_mapping`/`scripts`/`icon_records`）、`SettingsStore`、`Models`、`Repository`（订阅导入/更新、配置流水线、备份/恢复、WebDAV、导入导出、`validateConfig`）、`ConfigPipeline`（SnakeYAML）、`JsOverrideEngine`（QuickJS 反射调用，`main(config)`）、`Network`（`HttpURLConnection` 重定向/超时）、`GeoResourceManager`（内置 GEOIP/GEOSITE + 按需下载 ASN/GEOIP.metadb）、`JsonUtils`。
+- **P3**：Material 3 主题（动态取色/深浅色）、5 Tab 导航与二级路由、`I18n`（zh/en）、通用组件；仪表盘、代理（分组/切换/测速）、配置（URL/YAML/剪贴板/文件/图片二维码导入、更新、脚本绑定、删除）、连接（实时轮询/单条断开/关闭全部/重置）、设置（外观/语言、网络与 VPN、访问控制、GEO、备份恢复与 WebDAV、脚本、规则、日志、关于）、规则/脚本/访问控制/日志子页。
+- **P4**：规则与脚本管理界面、深链（`clash://`、`clashmeta://`、`flclash://`、`lclash://`、`install-config`）、二维码生成与图片识别（zxing）、磁贴/QuickAction/常驻通知、访问控制应用选择、设置页自动更新轮询（前台 60s）。
+- **P5**：R8（full mode）+ `shrinkResources`，`proguard-rules.pro` 补充 QuickJS/SnakeYAML/native 保留规则；先以 `useLegacyPackaging = false` 产出 86.81MB Release APK，随后改为 `true` 压缩包内 `.so`，Release APK 降至 **46.05MB**（与 FlClash 一致）；CI 增加 Go 模块/编译缓存；仓库 Secrets 配置 4 项签名参数（PKCS12 keystore 不入库）；`release.yml` 校验并产出签名 Release APK；新增 `LICENSE`（GPL-3.0）、完善 `README.md`。
+
+CI 与产物验证（GitHub Actions，ubuntu-latest）：
+
+| 运行 | 提交 | 结果 | 产物 |
+|---|---|---|---|
+| `build.yml` #51687898545 | `7112696` | core success + app(debug) success | `lclash-debug-apk` |
+| `release.yml` #51689329559 | `510430c` | core success + app(release) success | `lclash-release-apk`（artifact 28.33MB，APK 86.81MB，v2 签名证书 `CN=Lclash`，指纹 `7F:9E:B3:DC:85:A2:2A:46:E9:37:DC:71:F2:6E:06:DB:44:BF:07:FF:E6:FB:9A:6E:82:61:81:B4:A6:AA:76:1D`） |
+| `build.yml` #51689319233 | `510430c` | core success + app(debug) success | `lclash-debug-apk`（APK 103.23MB，libclash.so 未压缩） |
+| `release.yml` #51690048084 | `1782473` | core success + app(release) success | `lclash-release-apk`（artifact 27.74MB，APK **46.05MB**，`useLegacyPackaging = true` 后 `libclash.so` 在包内压缩为 20.51MB） |
+
+APK 组成（解包实测）：`lib/arm64-v8a/libclash.so` 60.77MB（包内压缩后 20.51MB）、`assets/data/GEOIP.dat` 19.56MB（`noCompress` 原样存储）、`assets/data/GEOSITE.dat` 4.23MB、`classes.dex` 2.72MB（压缩后 1.32MB）、`lib/arm64-v8a/libquickjs.so` 0.81MB（压缩后 0.35MB）、`libcore.so` 0.01MB。`release` 包 R8 后仅保留 `arm64-v8a` 一个 ABI 的 native 库。
+
+体积对比（仅作参考，非同等条件）：本版 Release APK 46.05MB；FlClash GitHub Release `v0.9.5` 的 `arm64` APK 为 58.27MB（`v0.9.7` 为 47.58MB），参考目录 `FlClash-0.8.95` 未附 APK，未做同版本对比。启动耗时/内存/CPU 数据待在真机测 FlClash 基线后补齐。
+
+待真机/后续验证（当前环境无 Android 设备/模拟器，未做实机运行验证）：
+
+- [ ] 真机安装 debug/release APK：首次启动、导入真实订阅、启动 VPN（TUN Mixed/gVisor）、切节点、测速、连接页、日志、停止。
+- [ ] 深链（`clash://install-config` 等）、QuickAction、磁贴、常驻通知、Always-on、杀进程/重启恢复。
+- [ ] 访问控制白/黑名单、DNS 劫持、系统 HTTP 代理、IPv6、绕过 VPN。
+- [ ] JS 脚本覆写真实样例、FlClash 导出备份/配置迁移实测。
+- [ ] P5 性能项：Baseline Profile 生成与 Macrobenchmark/Perfetto 启动/帧率/内存/CPU 对比、Android 8/10/12/14/16 稳定性矩阵（`docs/baseline.md` 尚未产出）。
+- [ ] 安全复核：日志/备份脱敏、广播权限导出范围（`ServiceBroadcastReceiver` 当前包内广播）、WebDAV 密码本地存储加密方案。
+- [ ] 推送 `v*` tag 触发正式 GitHub Release（当前仅验证 release workflow 的手动触发构建）。
+
+差异说明：自动更新为应用内前台轮询（未使用 WorkManager/JobScheduler）；二维码为图片识别（未接相机）；Provider/图标/按需连接（SSID）/DNS/覆写可视化等高级子功能首版未提供独立界面；详见 `README.md`「与 FlClash 的已知差异 / 限制」。
+

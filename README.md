@@ -38,6 +38,8 @@ scripts/    build-core.sh：编译 libclash.so
 - `.github/workflows/build.yml`：push / PR 时构建 `libclash.so`（带 Go 模块与编译缓存）并产出 debug APK（artifact `lclash-debug-apk`）。
 - `.github/workflows/release.yml`：`v*` tag 或手动触发时产出 Release APK（R8 + 资源收缩）并发布 GitHub Release。
 
+CI 实测 Release APK 约 46MB（仅 `arm64-v8a`，原生库压缩存储，内置 GEOIP/GEOSITE）；debug APK 体积略大（未做 R8 收缩）。
+
 本地（Linux/macOS）：
 
 ```bash

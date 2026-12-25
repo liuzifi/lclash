@@ -20,3 +20,15 @@
 - Gradle 8.14.3、AGP 8.13.2、Kotlin 2.2.21、JDK 17
 - Compose BOM 2025.10.01、Material 3、activity-compose 1.11.0、lifecycle 2.9.4
 - core：C++ JNI（沿用 FlClash `core.cpp`/`jni_helper` 并改名）+ Go 核心 `libclash.so`（Go 1.26.4、NDK r28c、`-tags with_gvisor -ldflags "-w -s" -buildmode=c-shared`）
+
+## 实现期补充决策（2026-12-25）
+
+| 项 | 结论 |
+|---|---|
+| 配置流水线 | `ConfigPipeline`：原始 YAML → 应用设置 → 自定义规则前置 → JS 脚本覆写 → 写回核心配置 |
+| Release 打包 | R8 full mode + `shrinkResources`；`jniLibs.useLegacyPackaging = true` 压缩原生库（46.05MB）；GEO 数据 `noCompress` 原样存储 |
+| 签名 | GitHub Secrets 保存 4 项签名参数（PKCS12，alias `lclash`，RSA 2048，自签 10000 天）；keystore 不入库 |
+| Baseline Profile | 暂未接入（无真机/模拟器生成与验证），保留后续 Macrobenchmark 补齐 |
+| 自动更新 | 应用内前台 60s 轮询（首版不引入 WorkManager/JobScheduler） |
+| 二维码 | zxing 生成 + 从图片识别（首版不接相机） |
+| 许可 | 项目采用 GPL-3.0，`LICENSE` 入库 |
