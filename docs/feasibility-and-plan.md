@@ -441,7 +441,7 @@ APK 组成（解包实测）：`lib/arm64-v8a/libclash.so` 60.77MB（包内压�
 - [ ] JS 脚本覆写真实样例、FlClash 导出备份/配置迁移实测。
 - [ ] P5 性能项：Baseline Profile 生成与 Macrobenchmark/Perfetto 启动/帧率/内存/CPU 对比、Android 8/10/12/14/16 稳定性矩阵（`docs/baseline.md` 尚未产出）。
 - [ ] 安全复核：日志/备份脱敏、广播权限导出范围（`ServiceBroadcastReceiver` 当前包内广播）、WebDAV 密码本地存储加密方案。
-- [ ] 推送 `v*` tag 触发正式 GitHub Release（当前仅验证 release workflow 的手动触发构建）。
+- [x] 推送 `v*` tag 触发正式 GitHub Release：`v0.2.0` → release run #51690849596（core + release app 均 success），已发布 https://github.com/liuzifi/lclash/releases/tag/v0.2.0 ，附件 `app-release.apk` 46.05MB（`CN=Lclash` 签名，v2 scheme）；同提交 `build.yml` run #51690836820 亦通过。
 
 差异说明：自动更新为应用内前台轮询（未使用 WorkManager/JobScheduler）；二维码为图片识别（未接相机）；Provider/图标/按需连接（SSID）/DNS/覆写可视化等高级子功能首版未提供独立界面；详见 `README.md`「与 FlClash 的已知差异 / 限制」。
 
