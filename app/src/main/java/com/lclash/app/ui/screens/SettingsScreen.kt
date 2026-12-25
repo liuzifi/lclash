@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.AlertDialog
@@ -252,7 +253,7 @@ fun SettingsScreen(
                     title = strings["settings.autoRun"],
                     subtitle = strings["settings.autoRunDesc"],
                     checked = settings.autoRun,
-                    onCheckedChange = { update { it.copy(autoRun = it) } },
+                    onCheckedChange = { value -> update { it.copy(autoRun = value) } },
                 )
                 SwitchRow(
                     title = strings["settings.silentLaunch"],

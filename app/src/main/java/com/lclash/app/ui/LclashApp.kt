@@ -39,6 +39,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lclash.app.AppGraph
 import com.lclash.app.BuildConfig
+import com.lclash.app.CoreEvents
 import com.lclash.app.data.HttpClient
 import com.lclash.app.service.RunState
 import com.lclash.app.ui.screens.AccessControlScreen
