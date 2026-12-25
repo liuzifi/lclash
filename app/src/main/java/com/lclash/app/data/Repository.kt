@@ -45,6 +45,7 @@ class AppRepository(private val app: Application) {
 
     private val profilesDir = File(app.filesDir, "profiles").apply { mkdirs() }
     private val scriptsDir = File(app.filesDir, "scripts").apply { mkdirs() }
+    private val lastRestoreBackup = File(app.filesDir, "last_restore_backup.zip")
 
     private val _settings = MutableStateFlow(settingsStore.load())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
@@ -307,15 +308,16 @@ class AppRepository(private val app: Application) {
         withContext(Dispatchers.IO) {
             val profile = db.profile(profileId) ?: error("配置不存在")
             val raw = profileContent(profileId)
-            val config = ConfigPipeline.parseYaml(raw)
-            ConfigPipeline.applySettings(config, _settings.value)
-            ConfigPipeline.applyRules(config, db.rulesForProfile(profileId))
+            var config = ConfigPipeline.parseYaml(raw)
+            // FlClash order: JS script first, then app patch settings, then added rules.
             val script = profile.scriptId?.let { scriptId ->
                 scriptFile(scriptId).takeIf { it.exists() }?.readText()
             }
             if (!script.isNullOrBlank() && profile.overwriteType != "rules") {
-                ConfigPipeline.applyScript(config, script, failOnError = true)
+                config = ConfigPipeline.applyScript(config, script, failOnError = true)
             }
+            ConfigPipeline.applySettings(config, _settings.value)
+            ConfigPipeline.applyRules(config, db.rulesForProfile(profileId))
             val effective = ConfigPipeline.dumpYaml(config)
             runCatching {
                 db.replaceProxyGroups(profileId, ConfigPipeline.extractProxyGroups(config))
@@ -454,7 +456,7 @@ class AppRepository(private val app: Application) {
     )
 
     private fun fetchSubscription(url: String, previous: SubscriptionInfo?): FetchedSubscription {
-        val userAgent = _settings.value.customUserAgent.ifBlank { "clash.meta/Lclash/0.2.0" }
+        val userAgent = _settings.value.effectiveUserAgent()
         val result = HttpClient.fetchText(
             url = url,
             userAgent = userAgent,
@@ -619,46 +621,63 @@ class AppRepository(private val app: Application) {
 
     suspend fun createBackup(): Result<ByteArray> = withContext(Dispatchers.IO) {
         ready.await()
+        runCatching { createBackupBytes() }
+    }
+
+    fun hasUndoBackup(): Boolean = lastRestoreBackup.exists() && lastRestoreBackup.length() > 0L
+
+    suspend fun undoLastRestore(): Result<String> = withContext(Dispatchers.IO) {
+        ready.await()
         runCatching {
-            val out = ByteArrayOutputStream()
-            ZipOutputStream(out).use { zip ->
-                val snapshot = JSONObject().apply {
-                    put("format", BACKUP_FORMAT)
-                    put("createdAt", System.currentTimeMillis())
-                    put("database", db.exportSnapshot())
-                    val sanitized = _settings.value.copy(
-                        webdavUrl = "",
-                        webdavUser = "",
-                        webdavPassword = "",
-                        webdavPath = "lclash/backup.zip",
-                    )
-                    put("settings", settingsStore.encode(sanitized))
-                }
-                zip.putNextEntry(ZipEntry("snapshot.json"))
-                zip.write(snapshot.toString().toByteArray(Charsets.UTF_8))
-                zip.closeEntry()
-                _profiles.value.forEach { profile ->
-                    val file = profileFile(profile.id)
-                    if (file.exists()) {
-                        zip.putNextEntry(ZipEntry("profiles/${profile.id}.yaml"))
-                        zip.write(file.readBytes())
-                        zip.closeEntry()
-                    }
-                }
-                _scripts.value.forEach { script ->
-                    val file = scriptFile(script.id)
-                    if (file.exists()) {
-                        zip.putNextEntry(ZipEntry("scripts/${script.id}.js"))
-                        zip.write(file.readBytes())
-                        zip.closeEntry()
-                    }
-                }
-            }
-            out.toByteArray()
+            require(lastRestoreBackup.exists() && lastRestoreBackup.length() > 0L) { "没有可撤销的恢复记录" }
+            val bytes = lastRestoreBackup.readBytes()
+            val summary = importBytes(bytes, "undo-restore.zip").getOrThrow()
+            "已撤销上次恢复：${summary.message}"
         }
     }
 
+    private fun createBackupBytes(): ByteArray {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zip ->
+            val snapshot = JSONObject().apply {
+                put("format", BACKUP_FORMAT)
+                put("createdAt", System.currentTimeMillis())
+                put("database", db.exportSnapshot())
+                val sanitized = _settings.value.copy(
+                    webdavUrl = "",
+                    webdavUser = "",
+                    webdavPassword = "",
+                    webdavPath = "lclash/backup.zip",
+                )
+                put("settings", settingsStore.encode(sanitized))
+            }
+            zip.putNextEntry(ZipEntry("snapshot.json"))
+            zip.write(snapshot.toString().toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+            _profiles.value.forEach { profile ->
+                val file = profileFile(profile.id)
+                if (file.exists()) {
+                    zip.putNextEntry(ZipEntry("profiles/${profile.id}.yaml"))
+                    zip.write(file.readBytes())
+                    zip.closeEntry()
+                }
+            }
+            _scripts.value.forEach { script ->
+                val file = scriptFile(script.id)
+                if (file.exists()) {
+                    zip.putNextEntry(ZipEntry("scripts/${script.id}.js"))
+                    zip.write(file.readBytes())
+                    zip.closeEntry()
+                }
+            }
+        }
+        return out.toByteArray()
+    }
+
     private fun restoreSnapshot(snapshot: JSONObject, zipEntries: Map<String, ByteArray>? = null) {
+        // Keep a one-level undo copy of the current state before restoring.
+        runCatching { lastRestoreBackup.writeBytes(createBackupBytes()) }
+            .onFailure { GlobalState.log("Unable to store undo backup: $it") }
         val dbSnapshot = snapshot.optJSONObject("database") ?: snapshot
         db.clearAll()
         db.replaceAllFromSnapshot(dbSnapshot)

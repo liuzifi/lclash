@@ -2,6 +2,7 @@ package com.lclash.app.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,6 +23,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,6 +43,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lclash.app.AppGraph
 import com.lclash.app.BuildConfig
 import com.lclash.app.data.AppSettings
+import com.lclash.app.data.UserAgentPresets
+import com.lclash.app.data.effectiveUserAgent
 import com.lclash.app.ui.LocalStrings
 import com.lclash.app.ui.components.ClickRow
 import com.lclash.app.ui.components.LabeledValue
@@ -57,6 +62,8 @@ fun SettingsScreen(
     onOpenRules: () -> Unit,
     onOpenAccessControl: () -> Unit,
     onOpenLogs: () -> Unit,
+    onOpenDns: () -> Unit,
+    onOpenProviders: () -> Unit,
 ) {
     val strings = LocalStrings.current
     val context = LocalContext.current
@@ -69,9 +76,13 @@ fun SettingsScreen(
     var editingPort by remember { mutableStateOf(false) }
     var editingTestUrl by remember { mutableStateOf(false) }
     var editingUserAgent by remember { mutableStateOf(false) }
+    var editingHosts by remember { mutableStateOf(false) }
+    var editingBypass by remember { mutableStateOf(false) }
     var pendingBackup by remember { mutableStateOf<ByteArray?>(null) }
     var exporting by remember { mutableStateOf(false) }
     var restoring by remember { mutableStateOf(false) }
+    var undoing by remember { mutableStateOf(false) }
+    var canUndo by remember { mutableStateOf(repository.hasUndoBackup()) }
     var webdavBusy by remember { mutableStateOf(false) }
 
     fun update(transform: (AppSettings) -> AppSettings) {
@@ -113,6 +124,7 @@ fun SettingsScreen(
                 repository.importFromUri(uri)
                     .onSuccess { summary ->
                         repository.postMessage(summary.message.ifBlank { strings["msg.backupRestored"] })
+                        canUndo = repository.hasUndoBackup()
                         controller.reloadConfig()
                     }
                     .onFailure {
@@ -205,6 +217,11 @@ fun SettingsScreen(
                         reloadCore()
                     },
                 )
+                ClickRow(
+                    title = strings["settings.bypassDomain"],
+                    subtitle = strings.format("settings.bypassDomainCount", settings.bypassDomain.size),
+                    onClick = { editingBypass = true },
+                )
                 SwitchRow(
                     title = strings["settings.dnsHijacking"],
                     checked = settings.dnsHijacking,
@@ -249,6 +266,64 @@ fun SettingsScreen(
                 )
             }
 
+            // ----------------------------------------------------- core config
+            SectionCard(title = strings["settings.core"]) {
+                Text(
+                    text = strings["settings.logLevel"],
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                ChoiceChips(
+                    options = listOf(
+                        "debug" to "debug",
+                        "info" to "info",
+                        "warning" to "warning",
+                        "error" to "error",
+                        "silent" to "silent",
+                    ),
+                    selected = settings.logLevel,
+                    onSelect = { value ->
+                        update { it.copy(logLevel = value) }
+                        reloadCore()
+                    },
+                )
+                SwitchRow(
+                    title = strings["settings.unifiedDelay"],
+                    subtitle = strings["settings.unifiedDelayHint"],
+                    checked = settings.unifiedDelay,
+                    onCheckedChange = { value ->
+                        update { it.copy(unifiedDelay = value) }
+                        reloadCore()
+                    },
+                )
+                SwitchRow(
+                    title = strings["settings.tcpConcurrent"],
+                    subtitle = strings["settings.tcpConcurrentHint"],
+                    checked = settings.tcpConcurrent,
+                    onCheckedChange = { value ->
+                        update { it.copy(tcpConcurrent = value) }
+                        reloadCore()
+                    },
+                )
+                ClickRow(
+                    title = strings["settings.dnsSettings"],
+                    subtitle = if (settings.overrideDns) strings["common.enabled"] else strings["dns.notApplied"],
+                    onClick = onOpenDns,
+                )
+                ClickRow(
+                    title = strings["settings.customHosts"],
+                    subtitle = if (settings.customHosts.isBlank()) {
+                        strings["settings.customHostsNone"]
+                    } else {
+                        strings.format(
+                            "settings.customHostsLines",
+                            settings.customHosts.lineSequence().count { it.isNotBlank() },
+                        )
+                    },
+                    onClick = { editingHosts = true },
+                )
+            }
+
             // ----------------------------------------------------- overrides
             SectionCard(title = strings["settings.scripts"]) {
                 ClickRow(
@@ -260,6 +335,11 @@ fun SettingsScreen(
                     title = strings["settings.rules"],
                     subtitle = strings["settings.rulesHint"],
                     onClick = onOpenRules,
+                )
+                ClickRow(
+                    title = strings["settings.providers"],
+                    subtitle = strings["settings.providersHint"],
+                    onClick = onOpenProviders,
                 )
             }
 
@@ -379,6 +459,34 @@ fun SettingsScreen(
                     }
                 }
 
+                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = canUndo && !undoing,
+                    onClick = {
+                        undoing = true
+                        scope.launch {
+                            repository.undoLastRestore()
+                                .onSuccess {
+                                    repository.postMessage(it)
+                                    canUndo = repository.hasUndoBackup()
+                                    controller.reloadConfig()
+                                }
+                                .onFailure {
+                                    repository.postMessage(
+                                        strings.format("settings.saveFailed", it.message ?: "error"),
+                                    )
+                                }
+                            undoing = false
+                        }
+                    },
+                ) {
+                    if (undoing) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text(strings["settings.undoRestore"])
+                    }
+                }
+
                 PersistedTextField(
                     label = strings["settings.webdavUrl"],
                     value = settings.webdavUrl,
@@ -446,6 +554,7 @@ fun SettingsScreen(
                                 repository.restoreFromWebDav(current.webdavPassword)
                                     .onSuccess {
                                         repository.postMessage(it.ifBlank { strings["msg.backupRestored"] })
+                                        canUndo = repository.hasUndoBackup()
                                         controller.reloadConfig()
                                     }
                                     .onFailure {
@@ -475,7 +584,7 @@ fun SettingsScreen(
             SectionCard(title = strings["settings.advanced"]) {
                 ClickRow(
                     title = strings["settings.customUserAgent"],
-                    subtitle = settings.customUserAgent,
+                    subtitle = settings.effectiveUserAgent(),
                     onClick = { editingUserAgent = true },
                 )
                 ClickRow(
@@ -542,17 +651,160 @@ fun SettingsScreen(
     }
 
     if (editingUserAgent) {
-        TextInputDialog(
-            title = strings["settings.customUserAgent"],
-            initial = settings.customUserAgent,
-            label = strings["settings.customUserAgent"],
+        UserAgentDialog(
+            settings = settings,
             onDismiss = { editingUserAgent = false },
-            onConfirm = { input ->
+            onConfirm = { preset, custom ->
                 editingUserAgent = false
-                update { it.copy(customUserAgent = input.trim()) }
+                update { it.copy(userAgentPreset = preset, customUserAgent = custom.trim()) }
+                reloadCore()
             },
         )
     }
+
+    if (editingHosts) {
+        MultilineInputDialog(
+            title = strings["settings.customHosts"],
+            hint = strings["settings.customHostsHint"],
+            initial = settings.customHosts,
+            onDismiss = { editingHosts = false },
+            onConfirm = { input ->
+                editingHosts = false
+                update { it.copy(customHosts = input.trim()) }
+                reloadCore()
+            },
+        )
+    }
+
+    if (editingBypass) {
+        MultilineInputDialog(
+            title = strings["settings.bypassDomain"],
+            hint = strings["settings.bypassDomainHint"],
+            initial = settings.bypassDomain.joinToString("\n"),
+            onDismiss = { editingBypass = false },
+            onConfirm = { input ->
+                editingBypass = false
+                val list = input.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                update { it.copy(bypassDomain = list) }
+                reloadCore()
+            },
+        )
+    }
+}
+
+@Composable
+private fun UserAgentDialog(
+    settings: AppSettings,
+    onDismiss: () -> Unit,
+    onConfirm: (String, String) -> Unit,
+) {
+    val strings = LocalStrings.current
+    var selected by remember { mutableStateOf(settings.userAgentPreset) }
+    var custom by remember { mutableStateOf(settings.customUserAgent) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings["settings.customUserAgent"]) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                val options = listOf(
+                    Triple(
+                        UserAgentPresets.DEFAULT,
+                        strings["settings.uaDefault"],
+                        UserAgentPresets.defaultLclashUa(),
+                    ),
+                    Triple(
+                        UserAgentPresets.FLCLASH,
+                        strings["settings.uaFlclash"],
+                        UserAgentPresets.flclashUa(),
+                    ),
+                    Triple(UserAgentPresets.CLASH_VERGE, UserAgentPresets.CLASH_VERGE, ""),
+                    Triple(UserAgentPresets.CLASH_FOR_WINDOWS, UserAgentPresets.CLASH_FOR_WINDOWS, ""),
+                    Triple(UserAgentPresets.CLASH_META, UserAgentPresets.CLASH_META, ""),
+                    Triple(UserAgentPresets.CUSTOM, strings["settings.uaCustom"], ""),
+                )
+                options.forEach { (value, title, subtitle) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { selected = value }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = selected == value,
+                            onClick = { selected = value },
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(text = title, style = MaterialTheme.typography.bodyLarge)
+                            if (subtitle.isNotBlank()) {
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (selected == UserAgentPresets.CUSTOM) {
+                    OutlinedTextField(
+                        value = custom,
+                        onValueChange = { custom = it.take(512) },
+                        label = { Text(strings["settings.uaCustom"]) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = selected != UserAgentPresets.CUSTOM || custom.isNotBlank(),
+                onClick = { onConfirm(selected, custom) },
+            ) { Text(strings["common.save"]) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(strings["common.cancel"]) }
+        },
+    )
+}
+
+@Composable
+private fun MultilineInputDialog(
+    title: String,
+    hint: String,
+    initial: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    val strings = LocalStrings.current
+    var value by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = value,
+                onValueChange = { value = it },
+                placeholder = { Text(hint) },
+                minLines = 4,
+                maxLines = 10,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(value) }) { Text(strings["common.save"]) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(strings["common.cancel"]) }
+        },
+    )
 }
 
 private fun accessControlSummary(settings: AppSettings, strings: com.lclash.app.ui.Strings): String {

@@ -9,15 +9,18 @@ Android 原生（Kotlin + Jetpack Compose + Material 3）Clash 客户端，基�
 
 - **5 Tab 信息架构**（与 FlClash 一致）：仪表盘 / 代理 / 配置 / 连接 / 设置，Material You 动态配色，浅色/深色/跟随系统，简体中文 / English。
 - **VPN 与核心生命周期**：`VpnService`（`specialUse` 前台服务）+ `libclash.so`（Go c-shared，mihomo 固定提交 `8dcfec7`，保留 `trojan-notls` / `trojan-xhttp` / `anytls-fix` 三项补丁）；支持 TUN（Mixed / System / gVisor 栈）、IPv4/IPv6、DNS 劫持、局域网共享、绕过 VPN、系统 HTTP 代理（Android 10+）。
-- **配置管理**：订阅 URL / 本地 YAML / 剪贴板 / 文件 / 图片二维码导入，手动与自动更新、流量与到期信息解析、编辑、切换、删除；配置经「内置设置 → 自定义规则 → JS 覆写脚本」流水线生成最终 YAML。
+- **配置管理**：订阅 URL / 本地 YAML / 剪贴板 / 文件 / 图片二维码导入，手动与自动更新、流量与到期信息解析、编辑、切换、删除；配置经「JS 覆写脚本 → 内置设置 → 自定义规则」流水线生成最终 YAML（与 FlClash 的 task 流水线一致）。
+- **订阅 User-Agent**：设置页内置默认（Lclash 风格）、FlClash 风格、`clash-verge/v2.4.2`、`ClashforWindows/0.19.23`、`clash.meta` 与自定义（上限 512 字符）选项；同时通过配置字段 `global-ua` 注入核心。
 - **JS 脚本覆写**：基于 QuickJS（`app.cash.quickjs`，arm64-v8a），遵循 FlClash 的 `function main(config) { ... return config; }` 约定，脚本管理页支持新建/编辑/删除并绑定到配置。
 - **规则覆写**：为当前配置添加自定义规则（`no-resolve`、`src` 标记），插入规则列表最前，修改后自动重载核心。
+- **核心配置与 DNS**：日志等级、统一延迟、TCP 并发、保活间隔、自定义 Hosts 与绕过域名；独立 DNS 设置页支持覆写开关、enable / IPv6 / HTTP3、use-hosts / system-hosts、respect-rules、fake-ip / redir-host、Fake-IP 地址段与过滤列表、nameserver / default-nameserver / fallback / proxy-server-nameserver 列表及「追加系统 DNS（`system://`）」，对应 FlClash 高级配置 → DNS。
+- **外部 Provider**：读取并展示配置中的 proxy-providers / rule-providers（类型、条目数、更新时间、订阅流量），支持单个或全部远程更新。
 - **代理**：读取 `getProxies` 分组与节点，点击切换（`changeProxy`），分组测速（`asyncTestDelay`），实时延迟显示。
 - **连接**：轮询 `getConnections` 展示实时连接（目标、来源、规则、代理链、上下行、时长），支持单条断开（`closeConnection`）、关闭全部（`closeConnections`）与重置（`resetConnections`）。
 - **访问控制**：`acceptSelected` / `rejectSelected` 两种模式，应用列表搜索多选，写入 `VpnOptions.accessControlProps`。
 - **外部入口**：`clash://`、`clashmeta://`、`flclash://`、`lclash://` 深链（`install-config`），快速设置磁贴（START / STOP / TOGGLE），常驻通知与通知栏「停止」动作，支持系统 Always-on VPN。
 - **GEO 资源**：APK 仅内置必需的 `GEOIP.dat` 与 `GEOSITE.dat`；`ASN.mmdb`、`GEOIP.metadb` 在设置页或启动时按需下载，可配置下载源。
-- **备份与恢复**：导出/导入 ZIP 备份（配置、脚本、规则、设置；不包含 WebDAV 密码），支持本地文件与 WebDAV；ZIP 内的 YAML 配置可批量导入（可迁移 FlClash 导出的配置/订阅文件，FlClash 备份格式兼容性待真机实测）。
+- **备份与恢复**：导出/导入 ZIP 备份（配置、脚本、规则、设置；不包含 WebDAV 密码），支持本地文件与 WebDAV；每次恢复前自动保留一份撤销备份，可在设置页「撤销上次恢复」一键回退；ZIP 内的 YAML 配置可批量导入（可迁移 FlClash 导出的配置/订阅文件，FlClash 备份格式兼容性待真机实测）。
 - **运行日志**：实时监听核心日志并支持清空。
 
 ## 工程结构

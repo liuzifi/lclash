@@ -35,7 +35,7 @@ object ConfigPipeline {
             defaultFlowStyle = DumperOptions.FlowStyle.BLOCK
             isPrettyFlow = true
             indent = 2
-            indicatorIndent = 2
+            indicatorIndent = 0
             width = 4096
             lineBreak = DumperOptions.LineBreak.UNIX
         }
@@ -63,14 +63,19 @@ object ConfigPipeline {
         if (config["mode"] !is String || (config["mode"] as String).isBlank()) {
             config["mode"] = "rule"
         }
-        if (config["log-level"] !is String || (config["log-level"] as String).isBlank()) {
-            config["log-level"] = "info"
-        }
+        val logLevel = settings.logLevel.lowercase()
+        config["log-level"] = if (logLevel in LOG_LEVELS) logLevel else "info"
+        config["unified-delay"] = settings.unifiedDelay
+        config["tcp-concurrent"] = settings.tcpConcurrent
+        config["keep-alive-interval"] = settings.keepAliveInterval.coerceIn(0, 3600)
+        config["global-ua"] = settings.effectiveUserAgent()
+
         // The app talks to the core via JNI. Never leave a profile-provided
         // controller exposed on a public interface.
         config.remove("external-controller")
         config.remove("external-controller-tls")
         config.remove("external-ui")
+        config.remove("external-ui-url")
         config.remove("secret")
 
         val tun = (config["tun"] as? Map<*, *>)?.let { deepMutable(it) as? MutableMap<String, Any?> }
@@ -84,7 +89,79 @@ object ConfigPipeline {
         profile["store-selected"] = false
         profile["store-fake-ip"] = true
         config["profile"] = profile
+
+        // Hosts: profile entries are kept, custom "domain ip[,ip]" lines merge on top.
+        val customHosts = parseHosts(settings.customHosts)
+        if (customHosts.isNotEmpty()) {
+            val hosts = (config["hosts"] as? Map<*, *>)?.let { deepMutable(it) as? MutableMap<String, Any?> }
+                ?: linkedMapOf()
+            customHosts.forEach { (domain, addresses) -> hosts[domain] = addresses }
+            config["hosts"] = hosts
+        }
+
+        // DNS: mirror FlClash's overrideDns / appended system DNS behavior.
+        val rawDns = (config["dns"] as? Map<*, *>)?.let { deepMutable(it) as? MutableMap<String, Any?> }
+            ?: linkedMapOf()
+        val profileDnsEnabled = rawDns["enable"] == true
+        if (settings.overrideDns || !profileDnsEnabled) {
+            val nameserver = settings.dnsNameserver.filter { it.isNotBlank() }.toMutableList()
+            if (!settings.dnsEnable && "system://" !in nameserver) nameserver.add("system://")
+            val enhancedMode = settings.dnsEnhancedMode.takeIf { it in DNS_MODES } ?: "fake-ip"
+            val dns = linkedMapOf<String, Any?>(
+                "enable" to settings.dnsEnable,
+                "listen" to "0.0.0.0:1053",
+                "ipv6" to settings.dnsIpv6,
+                "prefer-h3" to settings.dnsPreferH3,
+                "use-hosts" to settings.dnsUseHosts,
+                "use-system-hosts" to settings.dnsUseSystemHosts,
+                "respect-rules" to settings.dnsRespectRules,
+                "enhanced-mode" to enhancedMode,
+                "fake-ip-range" to settings.dnsFakeIpRange.trim().ifBlank { "198.18.0.1/16" },
+                "fake-ip-filter" to settings.dnsFakeIpFilter.filter { it.isNotBlank() },
+                "default-nameserver" to settings.dnsDefaultNameserver.filter { it.isNotBlank() },
+                "nameserver" to nameserver,
+                "fallback" to settings.dnsFallback.filter { it.isNotBlank() },
+                "proxy-server-nameserver" to settings.dnsProxyServerNameserver.filter { it.isNotBlank() },
+                "nameserver-policy" to linkedMapOf<String, Any?>(
+                    "www.baidu.com" to "114.114.114.114",
+                    "+.internal.crop.com" to "10.0.0.1",
+                    "geosite:cn" to "https://doh.pub/dns-query",
+                ),
+            )
+            config["dns"] = dns
+        }
+        if (settings.appendSystemDns) {
+            val dns = (config["dns"] as? Map<*, *>)?.let { deepMutable(it) as? MutableMap<String, Any?> }
+                ?: linkedMapOf()
+            val nameserver = when (val current = dns["nameserver"]) {
+                is List<*> -> current.map { it.toString() }.toMutableList()
+                is String -> mutableListOf(current)
+                else -> mutableListOf()
+            }
+            if ("system://" !in nameserver) nameserver.add("system://")
+            dns["nameserver"] = nameserver
+            config["dns"] = dns
+        }
         return config
+    }
+
+    private val LOG_LEVELS = setOf("debug", "info", "warning", "error", "silent")
+    private val DNS_MODES = setOf("fake-ip", "redir-host")
+
+    private fun parseHosts(text: String): Map<String, List<String>> {
+        if (text.isBlank()) return emptyMap()
+        val result = linkedMapOf<String, List<String>>()
+        text.lineSequence().forEach { rawLine ->
+            val line = rawLine.substringBefore('#').trim()
+            if (line.isEmpty()) return@forEach
+            val normalized = line.replace('=', ' ').replace(',', ' ')
+            val tokens = normalized.split(Regex("\\s+")).filter { it.isNotBlank() }
+            if (tokens.size < 2) return@forEach
+            val domain = tokens.first().lowercase()
+            val addresses = tokens.drop(1).filter { it.isNotBlank() }
+            if (domain.isNotEmpty() && addresses.isNotEmpty()) result[domain] = addresses
+        }
+        return result
     }
 
     fun applyRules(config: MutableMap<String, Any?>, rules: List<RuleItem>) {

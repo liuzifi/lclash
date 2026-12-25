@@ -1,11 +1,46 @@
 package com.lclash.app.data
 
 import android.content.Context
+import com.lclash.app.BuildConfig
 import com.lclash.service.AccessControlMode
 import com.lclash.service.models.AccessControlProps
 import com.lclash.service.models.VpnOptions
 import org.json.JSONArray
 import org.json.JSONObject
+
+/**
+ * Subscription / core User-Agent presets mirroring FlClash's UA dialog
+ * (default FlClash-style UA, preset strings, plus a custom entry).
+ */
+object UserAgentPresets {
+    const val DEFAULT = "default"
+    const val FLCLASH = "flclash"
+    const val CLASH_VERGE = "clash-verge/v2.4.2"
+    const val CLASH_FOR_WINDOWS = "ClashforWindows/0.19.23"
+    const val CLASH_META = "clash.meta"
+    const val CUSTOM = "custom"
+    const val LEGACY_DEFAULT = "clash.meta/Lclash/0.2.0"
+
+    val options: List<String> = listOf(DEFAULT, FLCLASH, CLASH_VERGE, CLASH_FOR_WINDOWS, CLASH_META, CUSTOM)
+
+    fun defaultLclashUa(): String = "Lclash/v${BuildConfig.VERSION_NAME} clash-verge Platform/android"
+
+    fun flclashUa(): String = "FlClash/v0.8.95 clash-verge Platform/android"
+
+    fun valueFor(preset: String): String = when (preset) {
+        FLCLASH -> flclashUa()
+        CLASH_VERGE -> CLASH_VERGE
+        CLASH_FOR_WINDOWS -> CLASH_FOR_WINDOWS
+        CLASH_META -> CLASH_META
+        else -> defaultLclashUa()
+    }
+
+    fun effective(preset: String, custom: String): String = when (preset) {
+        CUSTOM -> custom.trim().ifBlank { defaultLclashUa() }
+        DEFAULT, FLCLASH, CLASH_VERGE, CLASH_FOR_WINDOWS, CLASH_META -> valueFor(preset)
+        else -> if (preset.isBlank()) defaultLclashUa() else preset.trim()
+    }
+}
 
 data class AppSettings(
     val activeProfileId: Long = 0L,
@@ -28,7 +63,8 @@ data class AppSettings(
     val testUrl: String = "http://www.gstatic.com/generate_204",
     val selectedMap: Map<String, String> = emptyMap(),
     val onlyStatisticsProxy: Boolean = false,
-    val customUserAgent: String = "clash.meta/Lclash/0.2.0",
+    val userAgentPreset: String = UserAgentPresets.DEFAULT,
+    val customUserAgent: String = "",
     val autoUpdate: Boolean = false,
     val webdavUrl: String = "",
     val webdavUser: String = "",
@@ -36,6 +72,27 @@ data class AppSettings(
     val webdavPath: String = "lclash/backup.zip",
     val geoAutoDownload: Boolean = true,
     val geoBaseUrl: String = "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/",
+    // Core config overrides (FlClash general / DNS settings).
+    val logLevel: String = "info",
+    val unifiedDelay: Boolean = false,
+    val tcpConcurrent: Boolean = true,
+    val keepAliveInterval: Int = 30,
+    val customHosts: String = "",
+    val appendSystemDns: Boolean = false,
+    val overrideDns: Boolean = false,
+    val dnsEnable: Boolean = true,
+    val dnsIpv6: Boolean = false,
+    val dnsPreferH3: Boolean = false,
+    val dnsUseHosts: Boolean = true,
+    val dnsUseSystemHosts: Boolean = true,
+    val dnsRespectRules: Boolean = false,
+    val dnsEnhancedMode: String = "fake-ip",
+    val dnsFakeIpRange: String = "198.18.0.1/16",
+    val dnsNameserver: List<String> = listOf("https://doh.pub/dns-query", "https://dns.alidns.com/dns-query"),
+    val dnsDefaultNameserver: List<String> = listOf("223.5.5.5"),
+    val dnsFallback: List<String> = listOf("tls://8.8.4.4", "tls://1.1.1.1"),
+    val dnsProxyServerNameserver: List<String> = listOf("https://doh.pub/dns-query"),
+    val dnsFakeIpFilter: List<String> = listOf("*.lan", "localhost.ptlogin2.qq.com"),
 )
 
 class SettingsStore(context: Context) {
@@ -71,7 +128,28 @@ class SettingsStore(context: Context) {
         put("testUrl", s.testUrl)
         put("selectedMap", JSONObject(s.selectedMap))
         put("onlyStatisticsProxy", s.onlyStatisticsProxy)
+        put("userAgentPreset", s.userAgentPreset)
         put("customUserAgent", s.customUserAgent)
+        put("logLevel", s.logLevel)
+        put("unifiedDelay", s.unifiedDelay)
+        put("tcpConcurrent", s.tcpConcurrent)
+        put("keepAliveInterval", s.keepAliveInterval)
+        put("customHosts", s.customHosts)
+        put("appendSystemDns", s.appendSystemDns)
+        put("overrideDns", s.overrideDns)
+        put("dnsEnable", s.dnsEnable)
+        put("dnsIpv6", s.dnsIpv6)
+        put("dnsPreferH3", s.dnsPreferH3)
+        put("dnsUseHosts", s.dnsUseHosts)
+        put("dnsUseSystemHosts", s.dnsUseSystemHosts)
+        put("dnsRespectRules", s.dnsRespectRules)
+        put("dnsEnhancedMode", s.dnsEnhancedMode)
+        put("dnsFakeIpRange", s.dnsFakeIpRange)
+        put("dnsNameserver", JSONArray(s.dnsNameserver))
+        put("dnsDefaultNameserver", JSONArray(s.dnsDefaultNameserver))
+        put("dnsFallback", JSONArray(s.dnsFallback))
+        put("dnsProxyServerNameserver", JSONArray(s.dnsProxyServerNameserver))
+        put("dnsFakeIpFilter", JSONArray(s.dnsFakeIpFilter))
         put("autoUpdate", s.autoUpdate)
         put("webdavUrl", s.webdavUrl)
         put("webdavUser", s.webdavUser)
@@ -83,6 +161,20 @@ class SettingsStore(context: Context) {
 
     fun decode(json: JSONObject): AppSettings {
         val defaults = AppSettings()
+        val storedPreset = json.optString("userAgentPreset", "")
+        val storedCustom = json.optString("customUserAgent", "")
+        val userAgentPreset = storedPreset.ifBlank {
+            if (storedCustom.isBlank() || storedCustom == UserAgentPresets.LEGACY_DEFAULT) {
+                UserAgentPresets.DEFAULT
+            } else {
+                UserAgentPresets.CUSTOM
+            }
+        }
+        val customUserAgent = if (storedPreset.isBlank() && userAgentPreset == UserAgentPresets.DEFAULT) {
+            ""
+        } else {
+            storedCustom
+        }
         return AppSettings(
             activeProfileId = json.optLong("activeProfileId", defaults.activeProfileId),
             darkMode = json.optString("darkMode", defaults.darkMode),
@@ -104,7 +196,28 @@ class SettingsStore(context: Context) {
             testUrl = json.optString("testUrl", defaults.testUrl),
             selectedMap = parseStringMap(json.optJSONObject("selectedMap")),
             onlyStatisticsProxy = json.optBoolean("onlyStatisticsProxy", defaults.onlyStatisticsProxy),
-            customUserAgent = json.optString("customUserAgent", defaults.customUserAgent),
+            userAgentPreset = userAgentPreset,
+            customUserAgent = customUserAgent,
+            logLevel = json.optString("logLevel", defaults.logLevel),
+            unifiedDelay = json.optBoolean("unifiedDelay", defaults.unifiedDelay),
+            tcpConcurrent = json.optBoolean("tcpConcurrent", defaults.tcpConcurrent),
+            keepAliveInterval = json.optInt("keepAliveInterval", defaults.keepAliveInterval).coerceIn(0, 3600),
+            customHosts = json.optString("customHosts", defaults.customHosts),
+            appendSystemDns = json.optBoolean("appendSystemDns", defaults.appendSystemDns),
+            overrideDns = json.optBoolean("overrideDns", defaults.overrideDns),
+            dnsEnable = json.optBoolean("dnsEnable", defaults.dnsEnable),
+            dnsIpv6 = json.optBoolean("dnsIpv6", defaults.dnsIpv6),
+            dnsPreferH3 = json.optBoolean("dnsPreferH3", defaults.dnsPreferH3),
+            dnsUseHosts = json.optBoolean("dnsUseHosts", defaults.dnsUseHosts),
+            dnsUseSystemHosts = json.optBoolean("dnsUseSystemHosts", defaults.dnsUseSystemHosts),
+            dnsRespectRules = json.optBoolean("dnsRespectRules", defaults.dnsRespectRules),
+            dnsEnhancedMode = json.optString("dnsEnhancedMode", defaults.dnsEnhancedMode),
+            dnsFakeIpRange = json.optString("dnsFakeIpRange", defaults.dnsFakeIpRange),
+            dnsNameserver = json.optJSONArray("dnsNameserver")?.toStringList() ?: defaults.dnsNameserver,
+            dnsDefaultNameserver = json.optJSONArray("dnsDefaultNameserver")?.toStringList() ?: defaults.dnsDefaultNameserver,
+            dnsFallback = json.optJSONArray("dnsFallback")?.toStringList() ?: defaults.dnsFallback,
+            dnsProxyServerNameserver = json.optJSONArray("dnsProxyServerNameserver")?.toStringList() ?: defaults.dnsProxyServerNameserver,
+            dnsFakeIpFilter = json.optJSONArray("dnsFakeIpFilter")?.toStringList() ?: defaults.dnsFakeIpFilter,
             autoUpdate = json.optBoolean("autoUpdate", defaults.autoUpdate),
             webdavUrl = json.optString("webdavUrl", defaults.webdavUrl),
             webdavUser = json.optString("webdavUser", defaults.webdavUser),
@@ -134,6 +247,9 @@ class SettingsStore(context: Context) {
         private const val KEY_SETTINGS = "settings_json"
     }
 }
+
+fun AppSettings.effectiveUserAgent(): String =
+    UserAgentPresets.effective(userAgentPreset, customUserAgent)
 
 fun AppSettings.vpnOptions(): VpnOptions = VpnOptions(
     enable = vpnEnable,

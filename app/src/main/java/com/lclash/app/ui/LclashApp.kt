@@ -43,8 +43,10 @@ import com.lclash.app.service.RunState
 import com.lclash.app.ui.screens.AccessControlScreen
 import com.lclash.app.ui.screens.ConnectionsScreen
 import com.lclash.app.ui.screens.DashboardScreen
+import com.lclash.app.ui.screens.DnsScreen
 import com.lclash.app.ui.screens.LogsScreen
 import com.lclash.app.ui.screens.ProfilesScreen
+import com.lclash.app.ui.screens.ProvidersScreen
 import com.lclash.app.ui.screens.ProxiesScreen
 import com.lclash.app.ui.screens.RulesScreen
 import com.lclash.app.ui.screens.ScriptsScreen
@@ -192,6 +194,8 @@ fun LclashApp(
                     "rules" -> RulesScreen(onBack = { subScreen = null })
                     "access" -> AccessControlScreen(onBack = { subScreen = null })
                     "logs" -> LogsScreen(onBack = { subScreen = null })
+                    "dns" -> DnsScreen(onBack = { subScreen = null })
+                    "providers" -> ProvidersScreen(onBack = { subScreen = null })
                     else -> when (selectedTab) {
                         0 -> DashboardScreen(
                             runState = runState,
@@ -210,6 +214,8 @@ fun LclashApp(
                             onOpenRules = { subScreen = "rules" },
                             onOpenAccessControl = { subScreen = "access" },
                             onOpenLogs = { subScreen = "logs" },
+                            onOpenDns = { subScreen = "dns" },
+                            onOpenProviders = { subScreen = "providers" },
                         )
                     }
                 }

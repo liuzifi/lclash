@@ -25,10 +25,13 @@
 
 | 项 | 结论 |
 |---|---|
-| 配置流水线 | `ConfigPipeline`：原始 YAML → 应用设置 → 自定义规则前置 → JS 脚本覆写 → 写回核心配置 |
+| 配置流水线 | `ConfigPipeline`：原始 YAML → JS 脚本覆写（接收 `main(config)` 返回值）→ 应用设置（等价 FlClash App patch：端口、allow-lan、tcp-concurrent、unified-delay、keep-alive-interval、log-level、ipv6、global-ua、hosts、DNS 覆写与追加 `system://`、profile.store-selected）→ 自定义规则前置 → 写回核心配置 |
+| User-Agent | `userAgentPreset`（default/flclash/clash-verge/v2.4.2/ClashforWindows/0.19.23/clash.meta/custom）+ `customUserAgent`；默认 `Lclash/v<version> clash-verge Platform/android`；旧值自动迁移；订阅请求使用并写入 `global-ua` |
+| DNS 覆写 | 默认值与 FlClash `Dns` 模型一致（`nameserver` doh.pub/alidns、`default-nameserver` 223.5.5.5、`fallback` tls://8.8.4.4+1.1.1.1、`proxy-server-nameserver` doh.pub、`fake-ip-filter`、`nameserver-policy` 三条默认规则）；`overrideDns || !profileDnsEnabled` 时整段覆写，`appendSystemDns` 追加 `system://` |
 | Release 打包 | R8 full mode + `shrinkResources`；`jniLibs.useLegacyPackaging = true` 压缩原生库（46.05MB）；GEO 数据 `noCompress` 原样存储 |
 | 签名 | GitHub Secrets 保存 4 项签名参数（PKCS12，alias `lclash`，RSA 2048，自签 10000 天）；keystore 不入库 |
 | Baseline Profile | 暂未接入（无真机/模拟器生成与验证），保留后续 Macrobenchmark 补齐 |
 | 自动更新 | 应用内前台 60s 轮询（首版不引入 WorkManager/JobScheduler） |
 | 二维码 | zxing 生成 + 从图片识别（首版不接相机） |
 | 许可 | 项目采用 GPL-3.0，`LICENSE` 入库 |
+| Provider 与备份撤销 | 外部 Provider 通过 `getExternalProviders` / `updateExternalProvider` 管理；恢复备份前写入 `files/last_restore_backup.zip` 支持撤销上次恢复 |
