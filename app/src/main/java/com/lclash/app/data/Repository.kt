@@ -19,7 +19,6 @@ import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.net.URI
 import java.util.Base64
 import java.util.UUID
 import java.util.zip.ZipEntry
@@ -203,17 +202,24 @@ class AppRepository(private val app: Application) {
         }
     }
 
-    suspend fun importProfileFromUrl(label: String, url: String): Result<Profile> =
+    suspend fun importProfileFromUrl(url: String): Result<Profile> =
         withContext(Dispatchers.IO) {
             ready.await()
             runCatching {
                 val target = url.trim()
-                require(target.startsWith("http://") || target.startsWith("https://")) {
+                val uri = Uri.parse(target)
+                require(uri.scheme in listOf("http", "https") && !uri.host.isNullOrBlank() && target.none { it.isWhitespace() }) {
                     "仅支持 http/https 订阅地址"
                 }
                 val fetched = fetchSubscription(target, previous = null)
                 val body = fetched.body ?: error("订阅内容为空")
                 ConfigPipeline.validateRaw(body)
+                val base = sequenceOf(uri.getQueryParameter("name"), uri.getQueryParameter("title"),
+                    fetched.title, uri.fragment, uri.host).filterNotNull().map { it.trim() }
+                    .firstOrNull { it.length in 1..80 && it.none { c -> c.isISOControl() || c in "/\\?&=#" } }
+                    ?: "订阅 ${System.currentTimeMillis()}"
+                val used = db.profiles().map { it.label }.toSet()
+                val label = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base ($it)" }.first { it !in used }
                 val id = createProfileSync(label, target, body)
                 val created = db.profile(id) ?: error("配置写入失败")
                 db.updateProfile(created.copy(subscriptionInfo = fetched.info.toJson()))
@@ -247,9 +253,10 @@ class AppRepository(private val app: Application) {
                 postMessage("订阅已是最新")
                 return@runCatching updated
             }
-            ConfigPipeline.validateRaw(fetched.body)
-            profileFile(id).writeText(fetched.body)
-            val updated = profile.copy(
+            val latest = db.profile(id) ?: error("配置不存在")
+            check(latest.url == profile.url)
+            saveValidated(latest, fetched.body)
+            val updated = latest.copy(
                 lastUpdateDate = System.currentTimeMillis(),
                 subscriptionInfo = info.toJson(),
             )
@@ -297,18 +304,97 @@ class AppRepository(private val app: Application) {
 
     suspend fun updateProfileDetails(profile: Profile): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            db.updateProfile(profile)
+            val current = db.profile(profile.id) ?: error("配置不存在")
+            val changed = current.url != profile.url
+            val fetched = if (changed && profile.isRemote) fetchSubscription(profile.url, null) else null
+            val next = current.copy(label = profile.label, url = profile.url,
+                autoUpdate = profile.isRemote && profile.autoUpdate, autoUpdateDurationMillis = profile.autoUpdateDurationMillis,
+                subscriptionInfo = if (changed) fetched?.info?.toJson() else current.subscriptionInfo,
+                lastUpdateDate = if (fetched != null) System.currentTimeMillis() else current.lastUpdateDate)
+            if (fetched != null) saveValidated(next, requireNotNull(fetched.body))
+            db.updateProfile(next)
             refreshProfilesSync()
+            Unit
+        }
+    }
+
+    private suspend fun saveValidated(profile: Profile, content: String, expected: String? = null) {
+        ConfigPipeline.validateRaw(content)
+        val temp = File.createTempFile("_profile", ".yaml", profilesDir)
+        try {
+            temp.writeText(render(profile, content))
+            val message = kotlinx.coroutines.withTimeout(15000L) { validateCoreConfig(temp.absolutePath).getOrThrow() }
+            require(message.isBlank()) { message }
+            temp.writeText(content)
+            check(db.profile(profile.id) != null && (expected == null || profileContent(profile.id) == expected)) { "配置已变化，请重新打开" }
+            check(temp.renameTo(profileFile(profile.id))) { "无法保存配置" }
+        } finally { temp.delete() }
+    }
+
+    suspend fun updateProfileContent(id: Long, content: String, expected: String): Result<Unit> = withContext(Dispatchers.IO) {
+        ready.await()
+        runCatching {
+            val profile = db.profile(id) ?: error("配置不存在")
+            saveValidated(profile, content, expected)
+            db.updateProfile(profile.copy(lastUpdateDate = System.currentTimeMillis(), autoUpdate = false))
+            refreshProfilesSync()
+            Unit
+        }
+    }
+
+    suspend fun reorderProfiles(ids: List<Long>): Result<Unit> = withContext(Dispatchers.IO) {
+        ready.await()
+        runCatching {
+            db.reorderProfiles(ids)
+            refreshProfilesSync()
+            Unit
         }
     }
 
     // ---------------------------------------------------------- config pipeline
 
-    suspend fun buildEffectiveConfig(profileId: Long = activeProfileId()): String =
+    suspend fun setOverride(id: Long, mode: String, patch: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val current = db.profile(id) ?: error("配置不存在")
+            require(mode in listOf("standard", "custom"))
+            val next = current.copy(overwriteType = mode, scriptId = null, customPatch = patch)
+            render(next, profileContent(id))
+            db.updateProfile(next)
+            refreshProfilesSync()
+            Unit
+        }
+    }
+
+    suspend fun profileRules(id: Long) = withContext(Dispatchers.IO) { db.rulesForProfile(id) }
+
+    suspend fun buildEffectiveConfig(profileId: Long = activeProfileId(), preview: Boolean = false): String =
         withContext(Dispatchers.IO) {
             val profile = db.profile(profileId) ?: error("配置不存在")
-            val raw = profileContent(profileId)
+            render(profile, profileContent(profileId), !preview)
+        }
+
+    private fun render(profile: Profile, raw: String, indexGroups: Boolean = false): String {
+            val profileId = profile.id
             var config = ConfigPipeline.parseYaml(raw)
+            if (profile.overwriteType == "custom" && profile.customPatch.isNotBlank()) {
+                val patch = ConfigPipeline.parseYaml(profile.customPatch)
+                for ((key, value) in patch) {
+                    when (key) {
+                        "rules", "proxies", "proxy-groups" -> {
+                            require(value is List<*>) { "$key: expected list" }
+                            config[key] = value + (config[key] as? List<*>).orEmpty()
+                        }
+                        "proxy-providers", "rule-providers" -> {
+                            require(value is Map<*, *>) { "$key: expected map" }
+                            val merged = linkedMapOf<String, Any?>()
+                            (config[key] as? Map<*, *>)?.forEach { (k, v) -> merged[k.toString()] = v }
+                            value.forEach { (k, v) -> merged[k.toString()] = v }
+                            config[key] = merged
+                        }
+                        else -> error("Unsupported override: $key")
+                    }
+                }
+            }
             // FlClash order: JS script first, then app patch settings, then added rules.
             val script = profile.scriptId?.let { scriptId ->
                 scriptFile(scriptId).takeIf { it.exists() }?.readText()
@@ -319,10 +405,10 @@ class AppRepository(private val app: Application) {
             ConfigPipeline.applySettings(config, _settings.value)
             ConfigPipeline.applyRules(config, db.rulesForProfile(profileId))
             val effective = ConfigPipeline.dumpYaml(config)
-            runCatching {
+            if (indexGroups) runCatching {
                 db.replaceProxyGroups(profileId, ConfigPipeline.extractProxyGroups(config))
             }
-            effective
+            return effective
         }
 
     /** Writes filesDir/config.yaml and returns the setup JSON for quickSetup. */
@@ -419,6 +505,7 @@ class AppRepository(private val app: Application) {
         content: String,
         target: String,
         scene: String = "custom",
+        targetProfileId: Long = activeProfileId(),
         noResolve: Boolean = false,
         src: Boolean = false,
     ): Result<Unit> = withContext(Dispatchers.IO) {
@@ -428,7 +515,7 @@ class AppRepository(private val app: Application) {
             val ruleContent = content.trim().trimEnd(',').ifBlank {
                 error("规则内容不能为空，例如 DOMAIN-SUFFIX,google.com")
             }
-            val profileId = activeProfileId().takeIf { it > 0 }
+            val profileId = targetProfileId.takeIf { db.profile(it) != null }
                 ?: error("尚未选择配置")
             db.insertRule(
                 content = ruleContent,
@@ -454,6 +541,7 @@ class AppRepository(private val app: Application) {
     private data class FetchedSubscription(
         val body: String?,
         val info: SubscriptionInfo,
+        val title: String? = null,
     )
 
     private fun fetchSubscription(url: String, previous: SubscriptionInfo?): FetchedSubscription {
@@ -482,7 +570,15 @@ class AppRepository(private val app: Application) {
             in 200..299 -> {
                 val text = String(result.body, Charsets.UTF_8).trim().removePrefix("\uFEFF")
                 if (text.isBlank()) error("订阅服务器返回了空内容")
-                FetchedSubscription(body = text, info = info)
+                val title = result.headers["profile-title"]?.let {
+                    if (it.startsWith("base64:", true)) runCatching {
+                        String(Base64.getDecoder().decode(it.substringAfter(':')), Charsets.UTF_8)
+                    }.getOrNull() else Uri.decode(it)
+                }
+                val disposition = result.headers["content-disposition"].orEmpty()
+                val filename = Regex("""(?i)filename\*?\s*=\s*"?(?:UTF-8'')?([^";]+)""").find(disposition)
+                    ?.groupValues?.get(1)?.let { Uri.decode(it).removeSuffix(".yaml").removeSuffix(".yml") }
+                FetchedSubscription(body = text, info = info, title = title?.takeIf { it.isNotBlank() } ?: filename)
             }
             else -> error("订阅下载失败（HTTP ${result.code}）")
         }
@@ -510,10 +606,9 @@ class AppRepository(private val app: Application) {
     suspend fun importFromDeepLink(rawUrl: String): Result<Profile> {
         val url = rawUrl.trim()
         return if (url.startsWith("http://") || url.startsWith("https://")) {
-            val label = runCatching { URI(url).host }.getOrNull().orEmpty().ifBlank { "订阅" }
-            importProfileFromUrl(label, url)
+            importProfileFromUrl(url)
         } else {
-            Result.failure(IllegalArgumentException("不支持的链接: $rawUrl"))
+            Result.failure(IllegalArgumentException("不支持的链接"))
         }
     }
 
@@ -560,7 +655,7 @@ class AppRepository(private val app: Application) {
             }
         }
         if (text.startsWith("http://") || text.startsWith("https://")) {
-            val result = importProfileFromUrl(nameHint ?: "订阅", text).getOrThrow()
+            val result = importProfileFromUrl(text).getOrThrow()
             return ImportSummary(profiles = 1, message = "已导入订阅: ${result.label}")
         }
         val label = nameHint?.substringBeforeLast('.')?.ifBlank { null } ?: "导入的配置"

@@ -1,6 +1,7 @@
 package com.lclash.app.ui.screens
 
 import android.content.ClipboardManager
+import android.content.ClipData
 import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -8,7 +9,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,14 +20,23 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.LaunchedEffect
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,17 +45,13 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.QrCode2
-import androidx.compose.material.icons.rounded.Rule
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -81,10 +86,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfilesScreen(
     onOpenScripts: () -> Unit,
-    onOpenRules: () -> Unit,
+    openAdd: Boolean,
+    onAddOpened: () -> Unit,
 ) {
     val strings = LocalStrings.current
     val context = LocalContext.current
@@ -98,9 +105,42 @@ fun ProfilesScreen(
     val activeId = settings.activeProfileId
 
     var showAddDialog by remember { mutableStateOf(false) }
+    var localEditor by remember { mutableStateOf(false) }
     var addMenu by remember { mutableStateOf(false) }
-    var moreMenu by remember { mutableStateOf(false) }
-    val listState = rememberLazyListState()
+    val pager = rememberPagerState { 2 }
+    LaunchedEffect(openAdd) {
+        if (openAdd) { pager.scrollToPage(0); addMenu = true; onAddOpened() }
+    }
+    val nodesMode = pager.currentPage == 1
+    var query by rememberSaveable { mutableStateOf("") }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var sorting by remember { mutableStateOf(false) }
+    var managedSettings by remember { mutableStateOf(false) }
+    var addNode by remember { mutableStateOf(false) }
+    var targetId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var previewProfile by remember { mutableStateOf<Profile?>(null) }
+    var fileProfile by remember { mutableStateOf<Profile?>(null) }
+    var overwriteProfile by remember { mutableStateOf<Profile?>(null) }
+    var exportId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var failures by remember { mutableStateOf(emptyList<String>()) }
+    var updatingAll by remember { mutableStateOf(false) }
+    val listState = rememberLazyGridState()
+    val visible = profiles.filter { it.label.contains(query.trim(), true) }
+    var locate by rememberSaveable { mutableStateOf(true) }
+    LaunchedEffect(locate, activeId, profiles.size, query, nodesMode) {
+        if (nodesMode) { searching = false; query = ""; return@LaunchedEffect }
+        val index = profiles.indexOfFirst { it.id == activeId }
+        if (locate && query.isEmpty() && index >= 0) {
+            listState.animateScrollToItem(index)
+            locate = false
+        }
+    }
+    BackHandler(searching || nodesMode) {
+        if (searching) { searching = false; query = "" } else scope.launch { pager.animateScrollToPage(0) }
+    }
+    val localProfiles = profiles.filter { !it.isRemote }
+    val nodeTarget = localProfiles.firstOrNull { it.id == targetId }
+        ?: localProfiles.firstOrNull { it.id == activeId } ?: localProfiles.firstOrNull()
     var editingProfile by remember { mutableStateOf<Profile?>(null) }
     var deletingProfile by remember { mutableStateOf<Profile?>(null) }
     var scriptProfile by remember { mutableStateOf<Profile?>(null) }
@@ -111,16 +151,59 @@ fun ProfilesScreen(
         scope.launch { controller.reloadConfig() }
     }
 
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/yaml")) { uri ->
+        val profile = profiles.firstOrNull { it.id == exportId }
+        exportId = null
+        if (uri != null && profile != null) scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val text = repository.profileContent(profile.id)
+                    require(text.isNotBlank()) { strings["profiles.contentRequired"] }
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) }
+                        ?: error("Cannot open output file")
+                }
+            }.onSuccess { repository.postMessage(strings["profiles.exported"]) }
+                .onFailure { repository.postMessage(it.message ?: "error") }
+        }
+    }
+
+    fun updateAll() {
+        if (updatingAll || updatingId != null) return
+        updatingAll = true
+        scope.launch {
+            var ok = 0
+            val failed = mutableListOf<String>()
+            var activeUpdated = false
+            try {
+                profiles.filter { it.isRemote }.forEach { profile ->
+                    updatingId = profile.id
+                    repository.updateProfile(profile.id).onSuccess {
+                        ok++
+                        if (profile.id == activeId) activeUpdated = true
+                    }.onFailure { failed.add(profile.label) }
+                }
+                if (activeUpdated) controller.reloadConfig()
+                failures = failed
+                repository.postMessage(strings.format("profiles.updateSummary", ok, failed.size))
+            } finally {
+                updatingId = null
+                updatingAll = false
+            }
+        }
+    }
+
     fun importLinkOrYaml(text: String) {
-        val trimmed = text.trim()
+        val source = text.trim()
+        val trimmed = if (source.substringBefore("://").lowercase() in listOf("lclash", "clash", "clashmeta", "flclash")) {
+            Uri.parse(source).getQueryParameter("url").orEmpty()
+        } else source
         if (trimmed.isEmpty()) {
             repository.postMessage(strings["profiles.contentRequired"])
             return
         }
         scope.launch {
             if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-                val host = runCatching { Uri.parse(trimmed).host }.getOrNull().orEmpty()
-                repository.importProfileFromUrl(host.ifBlank { "订阅" }, trimmed)
+                repository.importProfileFromUrl(trimmed)
                     .onSuccess { reloadCoreIfNeeded() }
                     .onFailure { repository.postMessage(strings.format("profiles.importFailed", it.message ?: "error")) }
             } else {
@@ -163,34 +246,67 @@ fun ProfilesScreen(
         }
     }
 
+    Box(Modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxSize()) {
         ScreenHeader(
-            title = strings["profiles.title"],
+            title = strings[if (nodesMode) "profiles.nodes" else "profiles.title"],
             actions = {
-                IconButton(onClick = {
-                    val index = profiles.indexOfFirst { it.id == activeId }
-                    if (index >= 0) scope.launch { listState.animateScrollToItem(index) }
-                }) { Icon(Icons.Rounded.MyLocation, strings["profiles.locate"]) }
-                IconButton(onClick = { addMenu = true }) {
-                    Icon(Icons.Rounded.Add, contentDescription = strings["profiles.add"])
+                if (!nodesMode) {
+                    IconButton(onClick = { searching = !searching; query = "" }) {
+                        Icon(Icons.Rounded.Search, strings["profiles.search"])
+                    }
+                    IconButton(onClick = {
+                        query = ""
+                        searching = false
+                        locate = true
+                    }) { Icon(Icons.Rounded.MyLocation, strings["profiles.locate"]) }
                 }
-                Box {
-                    IconButton(onClick = { moreMenu = true }) { Icon(Icons.Rounded.MoreVert, strings["tools.more"]) }
-                    DropdownMenu(moreMenu, { moreMenu = false }) {
-                        DropdownMenuItem(text = { Text(strings["profiles.menu.scripts"]) }, onClick = { moreMenu = false; onOpenScripts() })
-                        DropdownMenuItem(text = { Text(strings["profiles.menu.rules"]) }, onClick = { moreMenu = false; onOpenRules() })
+                IconButton(onClick = { scope.launch { pager.animateScrollToPage(if (nodesMode) 0 else 1) } }) {
+                    Icon(if (nodesMode) Icons.Rounded.Description else Icons.Rounded.Hive,
+                        strings[if (nodesMode) "profiles.title" else "profiles.showNodes"])
+                }
+                if (nodesMode) {
+                    IconButton(onClick = { addNode = true }) { Icon(Icons.Rounded.Add, strings["profiles.addNode"]) }
+                    IconButton(onClick = { managedSettings = true }) { Icon(Icons.Rounded.Tune, strings["profiles.managed"]) }
+                } else {
+                    IconButton(onClick = ::updateAll, enabled = !updatingAll && updatingId == null) {
+                        if (updatingAll) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.Rounded.Sync, strings["profiles.updateAll"])
+                    }
+                    IconButton(onClick = { sorting = true }) {
+                        Icon(Icons.Rounded.Sort, strings["profiles.sort"])
                     }
                 }
             },
         )
 
-        if (addMenu) AlertDialog(onDismissRequest = { addMenu = false }, title = { Text(strings["profiles.add"]) },
-            confirmButton = { TextButton(onClick = { addMenu = false }) { Text(strings["common.cancel"]) } }, text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-            TextButton(onClick = { addMenu = false; showAddDialog = true }) { Text("URL / YAML") }
-            TextButton(
-                onClick = {
-                    addMenu = false
+        if (searching && !nodesMode) {
+            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                singleLine = true, shape = MaterialTheme.shapes.extraLarge,
+                placeholder = { Text(strings["profiles.search"]) },
+                trailingIcon = { IconButton(onClick = { query = ""; searching = false }) { Icon(Icons.Rounded.Close, strings["common.close"]) } })
+        }
+
+        if (addMenu) ModalBottomSheet(onDismissRequest = { addMenu = false }) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+                Text(strings["profiles.add"], Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge)
+                val options = listOf("profiles.scanQr" to Icons.Rounded.QrCodeScanner, "profiles.fromFile" to Icons.Rounded.Folder,
+                    "profiles.fromClipboard" to Icons.Rounded.ContentPaste, "profiles.addUrl" to Icons.Rounded.Link,
+                    "profiles.addLocal" to Icons.Rounded.Code, "profiles.addNode" to Icons.Rounded.Hive)
+                options.forEachIndexed { i, (label, icon) ->
+                    val colors = MaterialTheme.colorScheme
+                    ListItem(headlineContent = { Text(strings[label]) }, leadingContent = {
+                        Surface(shape = RoundedCornerShape(14.dp), color = listOf(colors.primaryContainer, colors.secondaryContainer, colors.tertiaryContainer)[i % 3]) {
+                            Icon(icon, null, Modifier.padding(11.dp).size(22.dp))
+                        }
+                    }, modifier = Modifier.clickable {
+                        addMenu = false
+                        when (label) {
+                            "profiles.scanQr" -> qrLauncher.launch(arrayOf("image/*"))
+                            "profiles.fromFile" -> fileLauncher.launch(arrayOf("*/*"))
+                            "profiles.addNode" -> scope.launch { pager.animateScrollToPage(1); addNode = true }
+                            "profiles.addUrl", "profiles.addLocal" -> { localEditor = label == "profiles.addLocal"; showAddDialog = true }
+                            else -> {
                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                     val text = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
                     if (text.isNullOrBlank()) {
@@ -198,14 +314,22 @@ fun ProfilesScreen(
                     } else {
                         importLinkOrYaml(text)
                     }
-                },
-            ) { Text(strings["profiles.fromClipboard"]) }
-            TextButton(onClick = { addMenu = false; fileLauncher.launch(arrayOf("*/*")) }) { Text(strings["profiles.fromFile"]) }
-            TextButton(onClick = { addMenu = false; qrLauncher.launch(arrayOf("image/*")) }) { Text(strings["profiles.scanQr"]) }
+                            }
+                        }
+                    })
+                }
             }
-        })
+        }
 
-        if (profiles.isEmpty()) {
+        HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
+        if (page == 1) {
+            ProfileNodesBody(
+                profile = nodeTarget, addNode = addNode,
+                onAddConsumed = { addNode = false },
+                onManage = { managedSettings = true },
+                onSaved = { if (nodeTarget?.id == activeId) reloadCoreIfNeeded() },
+            )
+        } else if (visible.isEmpty()) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -214,19 +338,21 @@ fun ProfilesScreen(
                 verticalArrangement = Arrangement.Center,
             ) {
                 Text(
-                    text = strings["profiles.noProfiles"],
+                    text = strings[if (query.isBlank()) "profiles.noProfiles" else "profiles.noMatch"],
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        } else {
-            LazyColumn(
+        } else BoxWithConstraints(Modifier.fillMaxSize()) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed((maxWidth.value / 280f).toInt().coerceAtLeast(1)),
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 100.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                items(profiles, key = { it.id }) { profile ->
+                items(visible, key = { it.id }) { profile ->
                     val isActive = profile.id == activeId
                     ProfileCard(
                         profile = profile,
@@ -236,8 +362,12 @@ fun ProfilesScreen(
                         onActivate = {
                             if (!isActive) {
                                 scope.launch {
-                                    repository.setActiveProfile(profile.id)
-                                    reloadCoreIfNeeded()
+                                    repository.setActiveProfile(profile.id).onSuccess {
+                                        if (!controller.reloadConfig() && activeId > 0 && repository.settings.value.activeProfileId == profile.id) {
+                                            repository.setActiveProfile(activeId)
+                                            controller.reloadConfig()
+                                        }
+                                    }.onFailure { repository.postMessage(it.message ?: "error") }
                                 }
                             }
                         },
@@ -254,16 +384,98 @@ fun ProfilesScreen(
                         },
                         onEdit = { editingProfile = profile },
                         onDelete = { deletingProfile = profile },
-                        onScript = { scriptProfile = profile },
+                        onScript = { overwriteProfile = profile },
                         onQr = { qrProfile = profile },
+                        onPreview = { previewProfile = profile },
+                        onEditFile = { fileProfile = profile },
+                        onCopyLink = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("Subscription", profile.url))
+                            repository.postMessage(strings["profiles.linkCopied"])
+                        },
+                        onExport = {
+                            exportId = profile.id
+                            exportLauncher.launch("${profile.label}.yaml")
+                        },
+                        onDuplicate = {
+                            scope.launch {
+                                runCatching {
+                                    val content = withContext(Dispatchers.IO) { repository.profileContent(profile.id) }
+                                    repository.importProfileFromText(strings.format("profiles.nameCopy", profile.label), content).getOrThrow()
+                                }.onFailure { repository.postMessage(strings["profiles.invalid"]) }
+                            }
+                        },
                     )
                 }
             }
         }
     }
+    }
+    ExtendedFloatingActionButton(
+        onClick = { if (nodesMode) addNode = true else addMenu = true },
+        modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+        icon = { Icon(Icons.Rounded.Add, null) },
+        text = { Text(strings[if (nodesMode) "profiles.addNode" else "profiles.add"]) },
+    )
+    }
+
+    if (failures.isNotEmpty()) AlertDialog(onDismissRequest = { failures = emptyList() },
+        title = { Text(strings["profiles.failed"]) }, text = { Text(failures.joinToString("\n"), Modifier.verticalScroll(rememberScrollState())) },
+        confirmButton = { TextButton(onClick = { failures = emptyList() }) { Text(strings["common.close"]) } })
+
+    if (sorting) ProfileSortDialog(profiles, onDismiss = { sorting = false }) { ids ->
+        scope.launch {
+            repository.reorderProfiles(ids).onSuccess { sorting = false }
+                .onFailure { repository.postMessage(it.message ?: "error") }
+        }
+    }
+
+    if (managedSettings) AlertDialog(
+        onDismissRequest = { managedSettings = false },
+        title = { Text(strings["profiles.managed"]) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(strings["profiles.nodeManagedHint"], style = MaterialTheme.typography.bodySmall)
+                Text(strings["profiles.nodeTarget"], Modifier.padding(top = 16.dp))
+                localProfiles.forEach { profile ->
+                    Row(Modifier.fillMaxWidth().clickable { targetId = profile.id }.padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(profile.id == nodeTarget?.id, null)
+                        Text(profile.label, Modifier.padding(start = 12.dp))
+                    }
+                }
+                if (localProfiles.isEmpty()) Text(strings["profiles.localOnly"])
+                TextButton(onClick = {
+                    managedSettings = false
+                    scope.launch {
+                        val yaml = "proxies: []\nproxy-groups:\n  - {name: Managed, type: select, proxies: [DIRECT]}\nrules:\n  - MATCH,Managed\n"
+                        repository.importProfileFromText(strings["profiles.nodes"], yaml)
+                            .onSuccess { targetId = it.id; addNode = true }
+                            .onFailure { repository.postMessage(strings["profiles.invalid"]) }
+                    }
+                }) { Text(strings["profiles.createLocal"]) }
+            }
+        },
+        confirmButton = { TextButton(onClick = { managedSettings = false }) { Text(strings["common.ok"]) } },
+    )
+
+    previewProfile?.let { profile -> ProfileFileDialog(profile, false, { previewProfile = null }) {} }
+    fileProfile?.let { profile -> ProfileFileDialog(profile, true, { fileProfile = null }) {
+        fileProfile = null
+        if (profile.id == activeId) reloadCoreIfNeeded()
+    } }
+    overwriteProfile?.let { profile -> ProfileOverwriteDialog(
+        profile = profiles.firstOrNull { it.id == profile.id } ?: profile,
+        scripts = scripts,
+        onDismiss = { overwriteProfile = null },
+        onPreview = { previewProfile = profile },
+        onScript = { overwriteProfile = null; scriptProfile = profile },
+        onSaved = { if (profile.id == activeId) reloadCoreIfNeeded() },
+    ) }
 
     if (showAddDialog) {
         AddProfileDialog(
+            urlMode = !localEditor,
             onDismiss = { showAddDialog = false },
             onImported = {
                 showAddDialog = false
@@ -339,9 +551,16 @@ private fun ProfileCard(
     onDelete: () -> Unit,
     onScript: () -> Unit,
     onQr: () -> Unit,
+    onPreview: () -> Unit,
+    onEditFile: () -> Unit,
+    onCopyLink: () -> Unit,
+    onExport: () -> Unit,
+    onDuplicate: () -> Unit,
 ) {
     val strings = LocalStrings.current
     val info = profile.subscription
+    var menu by remember { mutableStateOf(false) }
+    var more by remember { mutableStateOf(false) }
 
     ElevatedCard(
         modifier = Modifier
@@ -368,23 +587,34 @@ private fun ProfileCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (isActive) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                    ) {
-                        Text(
-                            text = strings["profiles.inUse"],
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        )
+                if (isUpdating) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                else Box {
+                    IconButton(onClick = { more = false; menu = true }) { Icon(Icons.Rounded.MoreVert, strings["tools.more"]) }
+                    DropdownMenu(menu, { menu = false }) {
+                        fun close(action: () -> Unit) { menu = false; action() }
+                        if (!more) {
+                        DropdownMenuItem(text = { Text(strings["profiles.edit"]) }, leadingIcon = { Icon(Icons.Rounded.Edit, null) }, onClick = { close(onEdit) })
+                        DropdownMenuItem(text = { Text(strings["profiles.editFile"]) }, leadingIcon = { Icon(Icons.Rounded.Description, null) }, onClick = { close(onEditFile) })
+                        DropdownMenuItem(text = { Text(strings["profiles.preview"]) }, leadingIcon = { Icon(Icons.Rounded.Visibility, null) }, onClick = { close(onPreview) })
+                        if (profile.isRemote) DropdownMenuItem(text = { Text(strings["profiles.update"]) }, leadingIcon = { Icon(Icons.Rounded.SyncAlt, null) }, onClick = { close(onUpdate) })
+                        DropdownMenuItem(text = { Text(strings["tools.more"]) }, leadingIcon = { Icon(Icons.Rounded.MoreHoriz, null) }, trailingIcon = { Icon(Icons.Rounded.ChevronRight, null) }, onClick = { more = true })
+                        DropdownMenuItem(text = { Text(strings["common.delete"], color = MaterialTheme.colorScheme.error) }, leadingIcon = { Icon(Icons.Rounded.Delete, null) }, onClick = { close(onDelete) })
+                        } else {
+                        DropdownMenuItem(text = { Text(profile.label, maxLines = 1) }, leadingIcon = { Icon(Icons.Rounded.ChevronLeft, null) }, onClick = { more = false })
+                        DropdownMenuItem(text = { Text(strings["profiles.overwrite"]) }, leadingIcon = { Icon(Icons.Rounded.Tune, null) }, onClick = { close(onScript) })
+                        if (profile.isRemote) {
+                            DropdownMenuItem(text = { Text(strings["profiles.copyLink"]) }, leadingIcon = { Icon(Icons.Rounded.Link, null) }, onClick = { close(onCopyLink) })
+                        }
+                        DropdownMenuItem(text = { Text(strings["profiles.export"]) }, leadingIcon = { Icon(Icons.Rounded.FileDownload, null) }, onClick = { close(onExport) })
+                        DropdownMenuItem(text = { Text(strings["profiles.duplicate"]) }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) }, onClick = { close(onDuplicate) })
+                        if (profile.isRemote) DropdownMenuItem(text = { Text("QR Code") }, leadingIcon = { Icon(Icons.Rounded.QrCode2, null) }, onClick = { close(onQr) })
+                        }
                     }
                 }
             }
 
             val source = if (profile.url.isNotBlank()) {
-                runCatching { Uri.parse(profile.url).host }.getOrNull() ?: profile.url
+                runCatching { Uri.parse(profile.url).host }.getOrNull() ?: strings["profiles.title"]
             } else {
                 strings["profiles.local"]
             }
@@ -412,6 +642,8 @@ private fun ProfileCard(
             }
 
             if (info != null && info.total > 0) {
+                LinearProgressIndicator(progress = { (info.used.toFloat() / info.total).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
                 Text(
                     text = strings.format("profiles.trafficUsed", formatBytes(info.used), formatBytes(info.total)),
                     style = MaterialTheme.typography.bodySmall,
@@ -428,42 +660,13 @@ private fun ProfileCard(
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (profile.url.isNotBlank()) {
-                    OutlinedButton(onClick = onUpdate, enabled = !isUpdating) {
-                        if (isUpdating) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.width(8.dp))
-                            Text(strings["profiles.updating"])
-                        } else {
-                            Text(strings["profiles.update"])
-                        }
-                    }
-                    Spacer(Modifier.width(4.dp))
-                    TextButton(onClick = onQr) {
-                        Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = onScript) {
-                    Icon(Icons.Rounded.Code, contentDescription = strings["profiles.assignScript"])
-                }
-                IconButton(onClick = onEdit) {
-                    Icon(Icons.Rounded.Edit, contentDescription = strings["common.edit"])
-                }
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Rounded.Delete, contentDescription = strings["common.delete"])
-                }
-            }
         }
     }
 }
 
 @Composable
 private fun AddProfileDialog(
+    urlMode: Boolean,
     onDismiss: () -> Unit,
     onImported: () -> Unit,
 ) {
@@ -471,7 +674,7 @@ private fun AddProfileDialog(
     val repository = AppGraph.repository
     val scope = rememberCoroutineScope()
 
-    var urlMode by remember { mutableStateOf(true) }
+    var failed by remember { mutableStateOf(false) }
     var label by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
@@ -498,13 +701,13 @@ private fun AddProfileDialog(
         importing = true
         scope.launch {
             val result = if (urlMode) {
-                repository.importProfileFromUrl(name.ifBlank { "订阅" }, url.trim())
+                repository.importProfileFromUrl(url.trim())
             } else {
                 repository.importProfileFromText(name, content)
             }
             importing = false
             result.onSuccess { onImported() }
-                .onFailure { repository.postMessage(strings.format("profiles.importFailed", it.message ?: "error")) }
+                .onFailure { failed = true }
         }
     }
 
@@ -512,22 +715,12 @@ private fun AddProfileDialog(
         onDismissRequest = { if (!importing) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
         modifier = Modifier.padding(horizontal = 16.dp),
-        title = { Text(strings["profiles.add"]) },
+        icon = { Icon(if (urlMode) Icons.Rounded.Link else Icons.Rounded.Code, null) },
+        title = { Text(strings[if (urlMode) "profiles.addUrl" else "profiles.addLocal"]) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = urlMode,
-                        onClick = { urlMode = true },
-                        label = { Text(strings["profiles.addUrl"]) },
-                    )
-                    FilterChip(
-                        selected = !urlMode,
-                        onClick = { urlMode = false },
-                        label = { Text(strings["profiles.addLocal"]) },
-                    )
-                }
-                OutlinedTextField(
+                if (failed) Text(strings["profiles.invalid"], color = MaterialTheme.colorScheme.error)
+                if (!urlMode) OutlinedTextField(
                     value = label,
                     onValueChange = { label = it },
                     label = { Text(strings["profiles.label"]) },
@@ -537,7 +730,8 @@ private fun AddProfileDialog(
                 if (urlMode) {
                     OutlinedTextField(
                         value = url,
-                        onValueChange = { url = it },
+                        onValueChange = { url = it; failed = false },
+                        enabled = !importing,
                         label = { Text(strings["profiles.url"]) },
                         placeholder = { Text(strings["profiles.urlHint"]) },
                         singleLine = true,
@@ -586,12 +780,12 @@ private fun EditProfileDialog(
     var label by remember { mutableStateOf(profile.label) }
     var url by remember { mutableStateOf(profile.url) }
     var autoUpdate by remember { mutableStateOf(profile.autoUpdate) }
-    var intervalHours by remember {
+    var intervalMinutes by remember {
         mutableStateOf(
             if (profile.autoUpdateDurationMillis > 0) {
-                (profile.autoUpdateDurationMillis / 3_600_000L).toString()
+                (profile.autoUpdateDurationMillis / 60_000L).toString()
             } else {
-                "24"
+                "1440"
             },
         )
     }
@@ -626,8 +820,8 @@ private fun EditProfileDialog(
                 }
                 if (autoUpdate) {
                     OutlinedTextField(
-                        value = intervalHours,
-                        onValueChange = { input -> intervalHours = input.filter { it.isDigit() }.take(4) },
+                        value = intervalMinutes,
+                        onValueChange = { input -> intervalMinutes = input.filter { it.isDigit() }.take(6) },
                         label = { Text(strings["profiles.autoUpdateInterval"]) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -644,7 +838,10 @@ private fun EditProfileDialog(
                         repository.postMessage(strings["profiles.labelRequired"])
                         return@TextButton
                     }
-                    val hours = intervalHours.toLongOrNull()?.coerceIn(1L, 24L * 30L) ?: 24L
+                    val minutes = intervalMinutes.toLongOrNull()?.coerceAtLeast(1L) ?: 1440L
+                    if (url.isNotBlank() && Uri.parse(url.trim()).scheme !in listOf("http", "https")) {
+                        repository.postMessage(strings["profiles.urlRequired"]); return@TextButton
+                    }
                     saving = true
                     scope.launch {
                         repository.updateProfileDetails(
@@ -652,11 +849,10 @@ private fun EditProfileDialog(
                                 label = newLabel,
                                 url = url.trim(),
                                 autoUpdate = autoUpdate,
-                                autoUpdateDurationMillis = hours * 3_600_000L,
+                                autoUpdateDurationMillis = minutes * 60_000L,
                             ),
-                        )
+                        ).onSuccess { onSaved() }.onFailure { repository.postMessage(it.message ?: "error") }
                         saving = false
-                        onSaved()
                     }
                 },
             ) { Text(strings["common.save"]) }

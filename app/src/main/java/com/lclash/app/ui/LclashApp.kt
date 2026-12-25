@@ -79,6 +79,7 @@ fun LclashApp(
     val strings = remember(settings.language) { I18n.forLanguage(settings.language) }
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var addingProfile by rememberSaveable { mutableStateOf(false) }
     var subScreen by rememberSaveable { mutableStateOf<String?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -215,11 +216,12 @@ fun LclashApp(
                             onStart = startVpn,
                             onStop = stopVpn,
                             onOpenTab = { selectedTab = it },
+                            onAddProfile = { addingProfile = true; selectedTab = 2 },
                         )
                         1 -> ProxiesScreen(runState = runState, onOpenProfiles = { selectedTab = 2 }, onProviders = { subScreen = "providers" })
                         2 -> ProfilesScreen(
                             onOpenScripts = { subScreen = "scripts" },
-                            onOpenRules = { subScreen = "rules" },
+                            openAdd = addingProfile, onAddOpened = { addingProfile = false },
                         )
                         3 -> ConnectionsScreen(runState = runState, onStart = startVpn)
                         4 -> ToolsScreen { subScreen = it }

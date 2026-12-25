@@ -50,6 +50,7 @@ data class Profile(
     val url: String = "",
     val lastUpdateDate: Long? = null,
     val overwriteType: String = "none",
+    val customPatch: String = "",
     val scriptId: Long? = null,
     val autoUpdateDurationMillis: Long = 0L,
     val autoUpdate: Boolean = false,

@@ -3,6 +3,7 @@ package com.lclash.app.ui.screens
 import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -18,6 +19,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lclash.app.AppGraph
+import com.lclash.app.CoreEvents
+import com.lclash.app.data.HttpClient
+import com.lclash.app.data.ProxyGroupUi
 import com.lclash.app.data.AppSettings
 import com.lclash.app.service.RunState
 import com.lclash.app.ui.LocalStrings
@@ -29,7 +33,7 @@ import kotlinx.coroutines.*
 import org.json.JSONObject
 
 @Composable
-fun DashboardScreen(runState: RunState, onStart: () -> Unit, onStop: () -> Unit, onOpenTab: (Int) -> Unit) {
+fun DashboardScreen(runState: RunState, onStart: () -> Unit, onStop: () -> Unit, onOpenTab: (Int) -> Unit, onAddProfile: () -> Unit) {
     val strings = LocalStrings.current
     val repository = AppGraph.repository
     val controller = AppGraph.controller
@@ -67,6 +71,8 @@ fun DashboardScreen(runState: RunState, onStart: () -> Unit, onStop: () -> Unit,
         }
     }
     val titles = mapOf("profile" to strings["dash.currentProfile"], "speed" to strings["dash.speed"],
+        "network" to strings["dash.network"], "lan" to strings["dash.lan"], "vpn" to "VPN",
+        "add" to strings["profiles.add"], "wideMode" to strings["dash.wideMode"], "favorites" to strings["dash.favorites"],
         "mode" to strings["dash.mode"], "traffic" to strings["dash.total"], "memory" to strings["dash.memory"], "quick" to strings["dash.quick"])
     Box(Modifier.fillMaxSize()) {
         Column {
@@ -74,23 +80,37 @@ fun DashboardScreen(runState: RunState, onStart: () -> Unit, onStop: () -> Unit,
                 IconButton(onClick = { editing = true }) { Icon(Icons.Rounded.Edit, strings["dash.edit"]) }
             })
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-                val columns = when { maxWidth >= 840.dp -> 3; maxWidth >= 340.dp -> 2; else -> 1 }
+                val columns = when { maxWidth >= 840.dp -> 4; maxWidth >= 320.dp -> 2; else -> 1 }
+                val rows = remember(columns, settings.dashboardCards) {
+                    val result = mutableListOf<MutableList<Pair<String, Int>>>()
+                    for (id in settings.dashboardCards) {
+                        val span = if (id in listOf("profile", "speed", "add", "wideMode", "favorites")) minOf(columns, 2) else 1
+                        if (result.isEmpty() || result.last().sumOf { it.second } + span > columns) result.add(mutableListOf())
+                        result.last().add(id to span)
+                    }
+                    result
+                }
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, maxLines = 4, overflow = TextOverflow.Ellipsis) }
-                    for (row in settings.dashboardCards.chunked(columns)) {
+                    for (row in rows) {
                         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            for (id in row) {
+                            for ((id, span) in row) key(id) {
                                 val icon = when (id) {
                                     "profile" -> Icons.Rounded.Article
                                     "speed" -> Icons.Rounded.ShowChart
-                                    "mode" -> Icons.Rounded.CallSplit
+                                    "mode", "wideMode" -> Icons.Rounded.CallSplit
+                                    "network" -> Icons.Rounded.Public
+                                    "lan" -> Icons.Rounded.Lan
+                                    "vpn" -> Icons.Rounded.VpnKey
+                                    "add" -> Icons.Rounded.Add
+                                    "favorites" -> Icons.Rounded.Star
                                     "traffic" -> Icons.Rounded.DataUsage
                                     "memory" -> Icons.Rounded.Memory
                                     else -> Icons.Rounded.Tune
                                 }
                                 val tab = when (id) { "profile" -> 2; "traffic", "speed" -> 3; else -> null }
-                                DashboardTile(titles.getValue(id), icon, Modifier.weight(1f).fillMaxHeight()
+                                DashboardTile(titles.getValue(id), icon, Modifier.weight(span.toFloat()).fillMaxHeight()
                                     .then(if (tab != null) Modifier.clickable { onOpenTab(tab) } else Modifier)) {
                                     when (id) {
                                         "profile" -> {
@@ -106,9 +126,10 @@ fun DashboardScreen(runState: RunState, onStart: () -> Unit, onStop: () -> Unit,
                                             Text("↓ ${formatBytes(speed.down)}/s", color = MaterialTheme.colorScheme.primary)
                                             SpeedChart(history)
                                         }
-                                        "mode" -> for (mode in listOf("", "rule", "global", "direct")) {
-                                            Row(Modifier.fillMaxWidth().clickable(enabled = !changing && !busy) {
-                                                if (settings.outboundMode == mode) return@clickable
+                                        "mode", "wideMode" -> {
+                                            val modes = listOf("", "rule", "global", "direct")
+                                            fun switch(mode: String) {
+                                                if (settings.outboundMode == mode || changing || busy) return
                                                 changing = true
                                                 scope.launch {
                                                     val old = settings.outboundMode
@@ -117,12 +138,24 @@ fun DashboardScreen(runState: RunState, onStart: () -> Unit, onStop: () -> Unit,
                                                         if (!controller.reloadConfig()) repository.updateSettings { it.copy(outboundMode = old) }
                                                     } finally { changing = false }
                                                 }
-                                            }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                RadioButton(settings.outboundMode == mode, null)
-                                                Spacer(Modifier.width(10.dp))
-                                                Text(strings[if (mode.isEmpty()) "common.default" else "dash.$mode"])
+                                            }
+                                            val selected = settings.outboundMode
+                                            if (id == "wideMode") Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                for (mode in modes) FilterChip(selected == mode, { switch(mode) }, { Text(strings[if (mode.isEmpty()) "common.default" else "dash.$mode"]) }, enabled = !changing && !busy)
+                                            } else for (mode in modes) {
+                                                Row(Modifier.fillMaxWidth().clickable(enabled = !changing && !busy) { switch(mode) }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                    RadioButton(selected == mode, null)
+                                                    Text(strings[if (mode.isEmpty()) "common.default" else "dash.$mode"], Modifier.padding(start = 8.dp))
+                                                }
                                             }
                                         }
+                                        "network", "lan" -> NetworkTile(id == "lan", runState)
+                                        "vpn" -> {
+                                            Text(strings["dash.state.${runState.name.lowercase()}"])
+                                            Switch(started, { if (it) onStart() else onStop() }, enabled = !busy)
+                                        }
+                                        "add" -> OutlinedButton(onClick = onAddProfile, modifier = Modifier.fillMaxWidth()) { Text(strings["profiles.add"]) }
+                                        "favorites" -> FavoriteGroups(settings, runState) { onOpenTab(1) }
                                         "traffic" -> {
                                             Text("↑ ${formatBytes(total.up)}", style = MaterialTheme.typography.titleMedium)
                                             Text("↓ ${formatBytes(total.down)}", style = MaterialTheme.typography.titleMedium)
@@ -140,6 +173,8 @@ fun DashboardScreen(runState: RunState, onStart: () -> Unit, onStop: () -> Unit,
                                     }
                                 }
                             }
+                            val remaining = columns - row.sumOf { it.second }
+                            if (remaining > 0) Spacer(Modifier.weight(remaining.toFloat()))
                         }
                     }
                     Spacer(Modifier.height(88.dp))
@@ -178,6 +213,73 @@ fun DashboardScreen(runState: RunState, onStart: () -> Unit, onStop: () -> Unit,
 }
 
 @Composable
+private fun NetworkTile(local: Boolean, state: RunState) {
+    val strings = LocalStrings.current
+    var request by remember(state) { mutableIntStateOf(0) }
+    var loading by remember(state) { mutableStateOf(false) }
+    var value by remember(state) { mutableStateOf("") }
+    LaunchedEffect(request, state) {
+        if (!local && request == 0) return@LaunchedEffect
+        loading = true
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                if (local) {
+                    java.net.NetworkInterface.getNetworkInterfaces().toList()
+                        .filter { it.isUp && !it.isLoopback && !it.isPointToPoint && !it.name.startsWith("tun") }
+                        .flatMap { it.inetAddresses.toList() }.filterIsInstance<java.net.Inet4Address>()
+                        .mapNotNull { it.hostAddress }.distinct().joinToString("\n").ifEmpty { "—" }
+                } else {
+                    val start = SystemClock.elapsedRealtime()
+                    val response = HttpClient.request("GET", "https://ipwho.is/", connectTimeoutMs = 5000, readTimeoutMs = 5000)
+                    check(response.code in 200..299)
+                    val info = JSONObject(String(response.body, Charsets.UTF_8))
+                    val address = info.getString("ip")
+                    val country = info.getString("country_code")
+                    "$address\n$country · ${SystemClock.elapsedRealtime() - start} ms"
+                }
+            }.getOrElse { strings["dash.offline"] }
+        }
+        loading = false
+    }
+    Text(value.ifEmpty { strings["dash.check"] }, Modifier.clickable(enabled = !loading) { request++ }, style = MaterialTheme.typography.bodyMedium)
+    if (!local) Text("ipwho.is", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    IconButton(enabled = !loading, onClick = { request++ }) {
+        if (loading) CircularProgressIndicator(Modifier.size(18.dp)) else Icon(Icons.Rounded.Refresh, strings["common.refresh"])
+    }
+}
+
+@Composable
+private fun FavoriteGroups(settings: AppSettings, state: RunState, openProxies: () -> Unit) {
+    val s = LocalStrings.current
+    val scope = rememberCoroutineScope()
+    val delays by CoreEvents.delays.collectAsStateWithLifecycle()
+    var groups by remember { mutableStateOf(emptyList<ProxyGroupUi>()) }
+    var testing by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(settings.favoriteGroups, settings.activeProfileId, state, settings.selectedMap) {
+        groups = loadProxyGroups().filter { it.name in settings.favoriteGroups }
+    }
+    if (groups.isEmpty()) TextButton(onClick = openProxies) { Text(s["proxies.favorite"]) }
+    for (group in groups) key(group.name) {
+        ProxyGroupCard(group, delays, testing != null, onSelect = { node ->
+            scope.launch {
+                val error = changeProxyNode(group.name, node.name)
+                if (error.isNullOrBlank()) AppGraph.repository.saveProxySelection(group.name, node.name)
+                else AppGraph.repository.postMessage(s.format("proxies.changeFailed", error))
+            }
+        }, onTest = {
+            testing = group.name
+            scope.launch {
+                try {
+                    for (batch in group.options.chunked(6)) coroutineScope {
+                        batch.forEach { node -> launch { measureDelay(node.name, settings.testUrl) } }
+                    }
+                } finally { testing = null }
+            }
+        })
+    }
+}
+
+@Composable
 private fun DashboardTile(title: String, icon: ImageVector, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
     Card(modifier, shape = MaterialTheme.shapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -194,7 +296,7 @@ private fun DashboardTile(title: String, icon: ImageVector, modifier: Modifier, 
 @Composable
 private fun SpeedChart(history: List<Traffic>) {
     val colors = MaterialTheme.colorScheme
-    Canvas(Modifier.fillMaxWidth().height(38.dp)) {
+    Canvas(Modifier.fillMaxWidth().height(76.dp)) {
         val peak = (history.maxOfOrNull { maxOf(it.up, it.down) } ?: 0L).coerceAtLeast(1L)
         drawLine(colors.outlineVariant, Offset(0f, size.height), Offset(size.width, size.height))
         for (i in 1 until history.size) {

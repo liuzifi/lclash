@@ -1,6 +1,17 @@
 package com.lclash.app.ui.screens
 
 import androidx.compose.foundation.clickable
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -8,7 +19,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.key
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,8 +30,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -72,6 +81,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProxiesScreen(
     runState: RunState,
@@ -87,11 +97,15 @@ fun ProxiesScreen(
     var groups by remember { mutableStateOf<List<ProxyGroupUi>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     val testing = remember { mutableStateMapOf<String, Boolean>() }
-    var tabbed by rememberSaveable { mutableStateOf(true) }
+    val tabbed = settings.proxyStyle != "list"
     var active by rememberSaveable(settings.activeProfileId) { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     var search by rememberSaveable { mutableStateOf(false) }
-    var sort by rememberSaveable { mutableStateOf("common.default") }
+    val sort = settings.proxySort
+    var showSettings by remember { mutableStateOf(false) }
+    var locate by remember { mutableStateOf(false) }
+    val expanded = remember(settings.activeProfileId) { mutableStateMapOf<String, Boolean>() }
+    BackHandler(search) { search = false; query = "" }
     var menu by remember { mutableStateOf(false) }
 
     suspend fun refresh() {
@@ -100,7 +114,7 @@ fun ProxiesScreen(
         loading = false
     }
 
-    LaunchedEffect(runState) {
+    LaunchedEffect(runState, settings.activeProfileId) {
         // Core warm-up is asynchronous on cold start; retry briefly.
         repeat(3) {
             refresh()
@@ -110,6 +124,7 @@ fun ProxiesScreen(
     }
 
     fun select(group: ProxyGroupUi, node: ProxyNodeUi) {
+        active = group.name
         scope.launch {
             val error = changeProxyNode(group.name, node.name)
             if (error.isNullOrBlank()) {
@@ -143,23 +158,47 @@ fun ProxiesScreen(
         }
     }
 
+    if (showSettings) ModalBottomSheet(onDismissRequest = { showSettings = false },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp)) {
+            @Composable fun options(title: String, selected: String, values: List<String>, change: (String) -> Unit) {
+                Text(strings[title], style = MaterialTheme.typography.titleSmall)
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (value in values) {
+                        val label = if (value == "default" || value == "name") "common.$value" else "proxies.$value"
+                        FilterChip(selected == value, { change(value) }, { Text(strings[label]) }, leadingIcon = {
+                            val icon = when (value) {
+                                "tab" -> Icons.Rounded.ViewCarousel
+                                "list" -> Icons.Rounded.ViewList
+                                "default" -> Icons.Rounded.Sort
+                                "name" -> Icons.Rounded.SortByAlpha
+                                "delay" -> Icons.Rounded.Speed
+                                else -> null
+                            }
+                            if (icon != null) Icon(icon, null, Modifier.size(18.dp))
+                            else if (selected == value) Icon(Icons.Rounded.Check, null, Modifier.size(18.dp))
+                        })
+                    }
+                }
+            }
+            options("proxies.style", settings.proxyStyle, listOf("tab", "list")) { v -> repository.updateSettings { it.copy(proxyStyle = v) } }
+            options("common.sort", sort, listOf("default", "delay", "name")) { v -> repository.updateSettings { it.copy(proxySort = v) } }
+            options("proxies.layout", settings.proxyLayout, listOf("loose", "standard", "tight")) { v -> repository.updateSettings { it.copy(proxyLayout = v) } }
+            options("proxies.size", settings.proxySize, listOf("expand", "shrink", "min")) { v -> repository.updateSettings { it.copy(proxySize = v) } }
+            options("proxies.icons", settings.proxyIcons, listOf("none", "standard", "icon")) { v -> repository.updateSettings { it.copy(proxyIcons = v) } }
+        }
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         ScreenHeader(
             title = strings["proxies.title"],
             actions = {
-                if (loading) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                }
-                IconButton(onClick = { search = !search; query = "" }) { Icon(Icons.Rounded.Search, strings["common.search"]) }
-                IconButton(onClick = { tabbed = !tabbed }) { Icon(if (tabbed) Icons.Rounded.ViewList else Icons.Rounded.GridView, strings["proxies.layout"]) }
+                IconButton(onClick = { search = !search; query = "" }) { Icon(if (search) Icons.Rounded.Close else Icons.Rounded.Search, strings[if (search) "common.close" else "common.search"]) }
+                IconButton(enabled = groups.isNotEmpty(), onClick = { search = false; query = ""; locate = true }) { Icon(Icons.Rounded.Adjust, strings["proxies.locate"]) }
+                IconButton(onClick = { showSettings = true }) { Icon(Icons.Rounded.Tune, strings["settings.title"]) }
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, strings["tools.more"]) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        for (option in listOf("common.default", "common.name", "proxies.delay")) {
-                            DropdownMenuItem(text = { Text("${strings["common.sort"]} · ${strings[option]}") },
-                                leadingIcon = { RadioButton(sort == option, null) }, onClick = { sort = option; menu = false })
-                        }
-                        DropdownMenuItem(text = { Text(strings["settings.providers"]) }, onClick = { menu = false; onProviders() })
+                        DropdownMenuItem(text = { Text(strings["settings.providers"]) }, leadingIcon = { Icon(Icons.Rounded.Poll, null) }, onClick = { menu = false; onProviders() })
                         DropdownMenuItem(text = { Text(strings["common.refresh"]) }, onClick = { menu = false; scope.launch { refresh() } })
                         DropdownMenuItem(text = { Text(strings["proxies.clearDelays"]) }, onClick = { menu = false; CoreEvents.clearDelays() })
                     }
@@ -167,14 +206,15 @@ fun ProxiesScreen(
             },
         )
 
+        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (search) OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             singleLine = true, placeholder = { Text(strings["common.search"]) }, shape = MaterialTheme.shapes.extraLarge)
         val visible = remember(groups, query, sort, delays) {
             groups.map { group ->
                 val nodes = group.options.filter { it.name.contains(query.trim(), true) || it.type.contains(query.trim(), true) }
                 group.copy(options = when (sort) {
-                    "common.name" -> nodes.sortedBy { it.name.lowercase() }
-                    "proxies.delay" -> nodes.sortedBy { (delays[it.name] ?: it.delay)?.takeIf { ms -> ms > 0 } ?: Int.MAX_VALUE }
+                    "name" -> nodes.sortedBy { it.name.lowercase() }
+                    "delay" -> nodes.sortedBy { (delays[it.name] ?: it.delay)?.takeIf { ms -> ms > 0 } ?: Int.MAX_VALUE }
                     else -> nodes
                 })
             }
@@ -201,85 +241,114 @@ fun ProxiesScreen(
                     }
                 }
             }
-        } else if (tabbed && visible.isNotEmpty()) {
-            val current = visible.firstOrNull { it.name == active } ?: visible.first()
-            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp)) {
-                items(visible, key = { it.name }) { group ->
-                    Tab(selected = group.name == current.name, onClick = { active = group.name },
-                        text = { Text(group.name, maxLines = 1) }, modifier = Modifier.width(132.dp))
+        } else if (visible.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxSize()) {
+            val columns = kotlin.math.ceil(maxWidth.value / 250f).toInt().coerceAtLeast(2) +
+                when (settings.proxyLayout) { "tight" -> 1; "loose" -> -1; else -> 0 }
+            val currentIndex = visible.indexOfFirst { it.name == active }.coerceAtLeast(0)
+            val current = visible[currentIndex]
+            @Composable fun grid(rows: List<ProxyGroupUi>, focused: Boolean) {
+                val state = rememberLazyGridState()
+                fun open(g: ProxyGroupUi) = tabbed || query.isNotBlank() || expanded[g.name] == true
+                LaunchedEffect(locate, focused, current.name, query) {
+                    if (!focused) return@LaunchedEffect
+                    if (!locate) { if (query.isNotBlank()) state.scrollToItem(0); return@LaunchedEffect }
+                    expanded[current.name] = true
+                    val offset = rows.takeWhile { it.name != current.name }.sumOf { 1 + if (open(it)) it.options.size else 0 }
+                    val index = current.options.indexOfFirst { it.name == current.now }
+                    androidx.compose.runtime.withFrameNanos { }
+                    state.animateScrollToItem(offset + 1 + index)
+                    if (index < 0) repository.postMessage(strings["common.noneFound"])
+                    locate = false
                 }
-            }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("${current.type} · ${current.options.size} ${strings["proxies.nodes"]}\n${current.now}", Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                TextButton(onClick = { testGroup(current) }, enabled = current.options.isNotEmpty() && testing[current.name] != true) {
-                    Text(strings[if (testing[current.name] == true) "proxies.testing" else "proxies.testGroup"])
-                }
-            }
-            if (current.options.isEmpty()) Text(strings["common.noneFound"], Modifier.padding(24.dp))
-            key(current.name, query) {
-                LazyVerticalGrid(columns = GridCells.Adaptive(148.dp), contentPadding = PaddingValues(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(current.options) { node ->
-                        val selected = node.name == current.now
-                        val ms = delays[node.name] ?: node.delay
-                        Card(onClick = { select(current, node) }, colors = CardDefaults.cardColors(containerColor =
-                            if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer)) {
-                            Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                                Text(node.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (selected) Icon(Icons.Rounded.Check, strings["proxies.selected"], Modifier.size(16.dp))
-                                    Text(node.type, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
-                                    TextButton(onClick = { scope.launch { measureDelay(node.name, settings.testUrl) } }, contentPadding = PaddingValues(0.dp)) {
-                                        Text(when { ms == null -> strings["proxies.testGroup"]; ms <= 0 -> strings["proxies.timeout"]; else -> "$ms ms" }, style = MaterialTheme.typography.labelMedium)
-                                    }
+                LazyVerticalGrid(GridCells.Fixed(columns), state = state, modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(12.dp, 4.dp, 12.dp, 96.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (g in rows) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Row(Modifier.fillMaxWidth().clickable(enabled = !tabbed && query.isBlank()) {
+                                active = g.name; expanded[g.name] = !open(g)
+                            }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (!tabbed && settings.proxyIcons != "none") Icon(groupIcon(g), g.name, Modifier.padding(end = 8.dp))
+                                Column(Modifier.weight(1f)) {
+                                    if ((!tabbed && settings.proxyIcons != "icon") || (tabbed && settings.proxyIcons == "icon")) Text(g.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${g.type} (${g.options.size}) · ${g.now}", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                val favorite = g.name in settings.favoriteGroups
+                                IconButton(onClick = { repository.updateSettings { it.copy(favoriteGroups = if (favorite) it.favoriteGroups - g.name else it.favoriteGroups + g.name) } }) {
+                                    Icon(if (favorite) Icons.Rounded.Star else Icons.Rounded.StarBorder, strings["proxies.favorite"])
+                                }
+                                if (!tabbed) {
+                                    IconButton(enabled = testing[g.name] != true, onClick = { testGroup(g) }) { Icon(Icons.Rounded.Speed, strings["proxies.testGroup"]) }
+                                    Icon(if (open(g)) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
                                 }
                             }
                         }
+                        if (open(g)) items(g.options) { node ->
+                            ProxyTile(node, node.name == g.now, delays[node.name] ?: node.delay, settings.proxySize,
+                                { select(g, node) }, { scope.launch { measureDelay(node.name, settings.testUrl) } })
+                        }
                     }
                 }
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp, top = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (delays.isNotEmpty()) {
-                    item(key = "delay-header") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = strings["proxies.testHint"],
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(onClick = { CoreEvents.clearDelays() }) {
-                                Text(strings["proxies.clearDelays"])
-                            }
+            if (!tabbed) grid(visible, true) else Column {
+                val pager = rememberPagerState(initialPage = currentIndex) { visible.size }
+                val tabs = rememberLazyListState()
+                LaunchedEffect(pager.currentPage, visible.size) {
+                    val index = pager.currentPage.coerceIn(visible.indices)
+                    active = visible[index].name
+                    tabs.animateScrollToItem(index)
+                }
+                LazyRow(state = tabs, contentPadding = PaddingValues(horizontal = 12.dp)) {
+                    itemsIndexed(visible, key = { _, g -> g.name }) { index, g ->
+                        val selected = current.name == g.name
+                        Column(Modifier.width(if (settings.proxyIcons == "icon") 68.dp else 140.dp)) {
+                            Tab(selected = selected, onClick = { scope.launch { pager.animateScrollToPage(index) } }, content = {
+                                Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (settings.proxyIcons != "none") Icon(groupIcon(g), if (settings.proxyIcons == "icon") g.name else null, Modifier.size(20.dp))
+                                    if (settings.proxyIcons != "icon") Text(g.name, Modifier.padding(start = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            })
+                            HorizontalDivider(color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant, thickness = 2.dp)
                         }
                     }
-                } else {
-                    item(key = "hint") {
-                        Text(
-                            text = strings["proxies.testHint"],
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                        )
-                    }
                 }
-                items(visible, key = { it.name }) { group ->
-                    ProxyGroupCard(
-                        group = group,
-                        delays = delays,
-                        isTesting = testing[group.name] == true,
-                        onSelect = { node -> select(group, node) },
-                        onTest = { testGroup(group) },
-                    )
+                if (current.options.isEmpty()) Text(strings["common.noneFound"], Modifier.padding(16.dp))
+                HorizontalPager(state = pager, modifier = Modifier.weight(1f)) { page -> grid(listOf(visible[page]), page == currentIndex) }
+            }
+            if (tabbed && current.options.isNotEmpty()) FloatingActionButton(onClick = { testGroup(current) }, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
+                if (testing[current.name] == true) CircularProgressIndicator(Modifier.size(22.dp)) else Icon(Icons.Rounded.Speed, strings["proxies.testGroup"])
+            }
+        }
+    }
+}
+
+private fun groupIcon(group: ProxyGroupUi) = when (group.type.lowercase()) {
+    "urltest" -> Icons.Rounded.Speed
+    "fallback" -> Icons.Rounded.SwapHoriz
+    "loadbalance" -> Icons.Rounded.CallSplit
+    else -> if (group.name == "GLOBAL") Icons.Rounded.Public else Icons.Rounded.Hub
+}
+
+@Composable
+private fun ProxyTile(node: ProxyNodeUi, selected: Boolean, ms: Int?, size: String, select: () -> Unit, test: () -> Unit) {
+    val s = LocalStrings.current
+    val colors = MaterialTheme.colorScheme
+    Card(onClick = select, colors = CardDefaults.cardColors(containerColor = if (selected) colors.primaryContainer else colors.surfaceContainer)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = if (size == "expand") 8.dp else 0.dp)) {
+            Row(Modifier.heightIn(min = if (size == "min") 48.dp else 30.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (selected) Icon(Icons.Rounded.Check, s["proxies.selected"], Modifier.size(16.dp))
+                Text(node.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (size == "min") IconButton(onClick = test, modifier = Modifier.width(36.dp)) {
+                    if (ms == null) Icon(Icons.Rounded.Speed, s["proxies.delay"], Modifier.size(18.dp))
+                    else Text(if (ms > 0) "$ms" else "×", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            if (size != "min") Row(verticalAlignment = Alignment.CenterVertically) {
+                if (size == "expand") Text(node.type, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                TextButton(onClick = test, contentPadding = PaddingValues(0.dp)) {
+                    Text(when { ms == null -> s["proxies.delay"]; ms <= 0 -> s["proxies.timeout"]; else -> "$ms ms" },
+                        color = when { ms == null -> colors.onSurfaceVariant; ms <= 0 || ms >= 500 -> colors.error; ms >= 200 -> colors.tertiary; else -> colors.primary },
+                        style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
@@ -287,7 +356,7 @@ fun ProxiesScreen(
 }
 
 @Composable
-private fun ProxyGroupCard(
+internal fun ProxyGroupCard(
     group: ProxyGroupUi,
     delays: Map<String, Int>,
     isTesting: Boolean,
@@ -414,7 +483,7 @@ private fun ProxyGroupCard(
     }
 }
 
-private suspend fun loadProxyGroups(): List<ProxyGroupUi> = withContext(Dispatchers.IO) {
+internal suspend fun loadProxyGroups(): List<ProxyGroupUi> = withContext(Dispatchers.IO) {
     runCatching {
         val raw = CoreBridge.invoke("getProxies") ?: return@runCatching emptyList()
         val json = JSONObject(raw)
@@ -455,7 +524,7 @@ private suspend fun loadProxyGroups(): List<ProxyGroupUi> = withContext(Dispatch
     }.getOrDefault(emptyList())
 }
 
-private suspend fun changeProxyNode(groupName: String, nodeName: String): String? = withContext(Dispatchers.IO) {
+internal suspend fun changeProxyNode(groupName: String, nodeName: String): String? = withContext(Dispatchers.IO) {
     runCatching {
         val args = JSONObject().apply {
             put("group-name", groupName)
@@ -468,7 +537,7 @@ private suspend fun changeProxyNode(groupName: String, nodeName: String): String
     }.getOrElse { it.message ?: it.javaClass.simpleName }
 }
 
-private suspend fun measureDelay(nodeName: String, testUrl: String): Int = withContext(Dispatchers.IO) {
+internal suspend fun measureDelay(nodeName: String, testUrl: String): Int = withContext(Dispatchers.IO) {
     val value = runCatching {
         val args = JSONObject().apply {
             put("proxy-name", nodeName)

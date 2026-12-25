@@ -49,7 +49,13 @@ data class AppSettings(
     val vpnEnable: Boolean = true,
     val mixedPort: Int = 7890,
     val outboundMode: String = "",
-    val dashboardCards: List<String> = listOf("profile", "speed", "mode", "traffic", "memory", "quick"),
+    val dashboardCards: List<String> = listOf("profile", "speed", "mode", "network", "traffic", "lan"),
+    val proxyStyle: String = "tab",
+    val proxySort: String = "default",
+    val proxyLayout: String = "standard",
+    val proxySize: String = "expand",
+    val proxyIcons: String = "standard",
+    val favoriteGroups: List<String> = emptyList(),
     val allowLan: Boolean = false,
     val ipv6: Boolean = false,
     val systemProxy: Boolean = true,
@@ -117,6 +123,12 @@ class SettingsStore(context: Context) {
         put("mixedPort", s.mixedPort)
         put("outboundMode", s.outboundMode)
         put("dashboardCards", JSONArray(s.dashboardCards))
+        put("proxyStyle", s.proxyStyle)
+        put("proxySort", s.proxySort)
+        put("proxyLayout", s.proxyLayout)
+        put("proxySize", s.proxySize)
+        put("proxyIcons", s.proxyIcons)
+        put("favoriteGroups", JSONArray(s.favoriteGroups))
         put("allowLan", s.allowLan)
         put("ipv6", s.ipv6)
         put("systemProxy", s.systemProxy)
@@ -187,7 +199,15 @@ class SettingsStore(context: Context) {
             mixedPort = json.optInt("mixedPort", defaults.mixedPort).coerceIn(1, 65535),
             outboundMode = json.optString("outboundMode", "").takeIf { it in listOf("rule", "global", "direct") }.orEmpty(),
             dashboardCards = json.optJSONArray("dashboardCards")?.toStringList()?.distinct()
-                ?.filter { it in defaults.dashboardCards }?.ifEmpty { defaults.dashboardCards } ?: defaults.dashboardCards,
+                ?.filter { it in defaults.dashboardCards || it in listOf("memory", "quick", "vpn", "add", "wideMode", "favorites") }
+                ?.takeUnless { !json.has("proxyStyle") && it == listOf("profile", "speed", "mode", "traffic", "memory", "quick") }
+                ?.ifEmpty { defaults.dashboardCards } ?: defaults.dashboardCards,
+            proxyStyle = json.optString("proxyStyle", defaults.proxyStyle),
+            proxySort = json.optString("proxySort", defaults.proxySort),
+            proxyLayout = json.optString("proxyLayout", defaults.proxyLayout),
+            proxySize = json.optString("proxySize", defaults.proxySize),
+            proxyIcons = json.optString("proxyIcons", defaults.proxyIcons),
+            favoriteGroups = json.optJSONArray("favoriteGroups")?.toStringList().orEmpty(),
             allowLan = json.optBoolean("allowLan", defaults.allowLan),
             ipv6 = json.optBoolean("ipv6", defaults.ipv6),
             systemProxy = json.optBoolean("systemProxy", defaults.systemProxy),

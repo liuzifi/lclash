@@ -29,6 +29,7 @@ class LclashDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
                 url TEXT NOT NULL DEFAULT '',
                 lastUpdateDate INTEGER,
                 overwriteType TEXT NOT NULL DEFAULT 'none',
+                customPatch TEXT NOT NULL DEFAULT '',
                 scriptId INTEGER,
                 autoUpdateDurationMillis INTEGER NOT NULL DEFAULT 0,
                 subscriptionInfo TEXT,
@@ -108,7 +109,7 @@ class LclashDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Version 1 is the first public schema. Future upgrades should be additive.
+        if (oldVersion < 2) db.execSQL("ALTER TABLE profiles ADD COLUMN customPatch TEXT NOT NULL DEFAULT ''")
     }
 
     // ---------------------------------------------------------------- profiles
@@ -119,6 +120,7 @@ class LclashDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
         url = getString(getColumnIndexOrThrow("url")),
         lastUpdateDate = getColumnIndexOrThrow("lastUpdateDate").let { if (isNull(it)) null else getLong(it) },
         overwriteType = getString(getColumnIndexOrThrow("overwriteType")),
+        customPatch = getString(getColumnIndexOrThrow("customPatch")),
         scriptId = getColumnIndexOrThrow("scriptId").let { if (isNull(it)) null else getLong(it) },
         autoUpdateDurationMillis = getLong(getColumnIndexOrThrow("autoUpdateDurationMillis")),
         autoUpdate = getInt(getColumnIndexOrThrow("autoUpdate")) != 0,
@@ -156,6 +158,7 @@ class LclashDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
             put("url", profile.url)
             put("lastUpdateDate", profile.lastUpdateDate)
             put("overwriteType", profile.overwriteType)
+            put("customPatch", profile.customPatch)
             if (profile.scriptId == null) putNull("scriptId") else put("scriptId", profile.scriptId)
             put("autoUpdateDurationMillis", profile.autoUpdateDurationMillis)
             put("subscriptionInfo", profile.subscriptionInfo)
@@ -165,6 +168,19 @@ class LclashDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
             put("sortOrder", profile.order)
         }
         writableDatabase.update("profiles", values, "id = ?", arrayOf(profile.id.toString()))
+    }
+
+    fun reorderProfiles(ids: List<Long>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            require(ids.distinct().size == ids.size && profiles().map { it.id }.toSet() == ids.toSet())
+            ids.forEachIndexed { index, id ->
+                val values = ContentValues().apply { put("sortOrder", index) }
+                check(db.update("profiles", values, "id = ?", arrayOf(id.toString())) == 1)
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
     }
 
     fun deleteProfile(id: Long) {
@@ -401,6 +417,7 @@ class LclashDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
         put("url", p.url)
         if (p.lastUpdateDate != null) put("lastUpdateDate", p.lastUpdateDate)
         put("overwriteType", p.overwriteType)
+        put("customPatch", p.customPatch)
         if (p.scriptId != null) put("scriptId", p.scriptId)
         put("autoUpdateDurationMillis", p.autoUpdateDurationMillis)
         if (p.subscriptionInfo != null) put("subscriptionInfo", p.subscriptionInfo)
@@ -446,6 +463,7 @@ class LclashDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
                         put("url", p.optString("url", ""))
                         if (p.has("lastUpdateDate")) put("lastUpdateDate", p.optLong("lastUpdateDate")) else putNull("lastUpdateDate")
                         put("overwriteType", p.optString("overwriteType", "none"))
+                        put("customPatch", p.optString("customPatch", ""))
                         val oldScriptId: Long? = if (p.has("scriptId")) p.optLong("scriptId") else null
                         val newScriptId = oldScriptId?.let { oldToNewScript[it] }
                         if (newScriptId == null) putNull("scriptId") else put("scriptId", newScriptId)
@@ -509,7 +527,7 @@ class LclashDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
 
     companion object {
         private const val DB_NAME = "lclash.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
 
         fun parseStringMap(raw: String?): Map<String, String> {
             if (raw.isNullOrBlank()) return emptyMap()
