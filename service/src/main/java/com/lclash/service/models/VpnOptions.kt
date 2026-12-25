@@ -23,6 +23,7 @@ data class VpnOptions(
     val bypassDomain: List<String> = DEFAULT_BYPASS_DOMAIN,
     val stack: String = "mixed",
     val routeAddress: List<String> = DEFAULT_ROUTE_ADDRESS,
+    val excludeSelfFromVpn: Boolean = false,
 ) {
     companion object {
         val DEFAULT_BYPASS_DOMAIN = listOf(

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.Dashboard
-import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Icon
@@ -39,6 +38,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lclash.app.AppGraph
+import com.lclash.app.BuildConfig
+import com.lclash.app.data.HttpClient
 import com.lclash.app.service.RunState
 import com.lclash.app.ui.screens.AccessControlScreen
 import com.lclash.app.ui.screens.ConnectionsScreen
@@ -53,8 +54,15 @@ import com.lclash.app.ui.screens.ScriptsScreen
 import com.lclash.app.ui.screens.SettingsScreen
 import com.lclash.app.ui.screens.ToolsScreen
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 private data class TabSpec(
     val key: String,
@@ -77,6 +85,34 @@ fun LclashApp(
     val settings by repository.settings.collectAsStateWithLifecycle()
     val runState by controller.runState.collectAsStateWithLifecycle()
     val strings = remember(settings.language) { I18n.forLanguage(settings.language) }
+    LaunchedEffect(settings.logcat) { CoreEvents.setLogsEnabled(settings.logcat) }
+    LaunchedEffect(settings.autoCheckUpdate) {
+        if (!settings.autoCheckUpdate) return@LaunchedEffect
+        repository.awaitInitialized()
+        val latest = withContext(Dispatchers.IO) {
+            runCatching {
+                val response = HttpClient.request(
+                    "GET", "https://api.github.com/repos/liuzifi/lclash/releases/latest",
+                    headers = mapOf("Accept" to "application/vnd.github+json", "User-Agent" to "Lclash/${BuildConfig.VERSION_NAME}"),
+                    connectTimeoutMs = 5000, readTimeoutMs = 5000,
+                )
+                if (response.code !in 200..299) return@runCatching null
+                JSONObject(String(response.body, Charsets.UTF_8)).optString("tag_name")
+                    .removePrefix("v").takeIf { it.isNotBlank() }
+            }.getOrNull()
+        }
+        fun version(value: String) = value.split('.', '-', '+').take(4).map { it.toIntOrNull() ?: 0 }
+        val newest = latest?.let(::version)
+        val current = version(BuildConfig.VERSION_NAME)
+        var newer = false
+        if (newest != null) for (index in 0..3) {
+            val difference = newest.getOrElse(index) { 0 } - current.getOrElse(index) { 0 }
+            if (difference != 0) { newer = difference > 0; break }
+        }
+        if (newer && latest != null) {
+            repository.postMessage(strings.format("settings.updateAvailable", latest))
+        }
+    }
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var addingProfile by rememberSaveable { mutableStateOf(false) }
@@ -87,7 +123,11 @@ fun LclashApp(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
-            scope.launch { controller.start() }
+            scope.launch {
+                controller.start().onSuccess {
+                    if (repository.settings.value.silentLaunch) (context as? Activity)?.moveTaskToBack(true)
+                }
+            }
         } else {
             repository.postMessage(strings["msg.vpnPermissionDenied"])
         }
@@ -106,7 +146,14 @@ fun LclashApp(
         }
     }
     val stopVpn: () -> Unit = {
-        scope.launch { controller.stop() }
+        scope.launch {
+                            if (repository.settings.value.closeConnections && runState == RunState.STARTED) {
+                withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { com.lclash.core.CoreBridge.invoke("closeConnections") }
+                }
+            }
+            controller.stop()
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -120,6 +167,18 @@ fun LclashApp(
 
     LaunchedEffect(vpnRequestTick) {
         if (vpnRequestTick > 0) startVpn()
+    }
+
+    LaunchedEffect(Unit) {
+        repository.awaitInitialized()
+        val initial = repository.settings.value
+        if (initial.autoRun && runState == RunState.STOPPED) {
+            if (initial.silentLaunch && SystemVpnService.prepare(context) == null) {
+                scope.launch {
+                    controller.start().onSuccess { (context as? Activity)?.moveTaskToBack(true) }
+                }
+            } else startVpn()
+        }
     }
 
     LaunchedEffect(incomingLink) {
@@ -163,7 +222,6 @@ fun LclashApp(
         TabSpec("dashboard", Icons.Rounded.Dashboard, strings["tab.dashboard"], "dash.title"),
         TabSpec("proxies", Icons.Rounded.SwapHoriz, strings["tab.proxies"], "proxies.title"),
         TabSpec("profiles", Icons.Rounded.Article, strings["tab.profiles"], "profiles.title"),
-        TabSpec("connections", Icons.Rounded.Lan, strings["tab.connections"], "connections.title"),
         TabSpec("settings", Icons.Rounded.Settings, strings["tab.settings"], "settings.title"),
     )
 
@@ -186,9 +244,9 @@ fun LclashApp(
                 if (subScreen == null) {
                     NavigationBar {
                         tabs.forEachIndexed { index, tab ->
-                            NavigationBarItem(
-                                selected = selectedTab == index,
-                                onClick = { selectedTab = index },
+                    NavigationBarItem(
+                        selected = selectedTab == index,
+                        onClick = { if (selectedTab != index) selectedTab = index },
                                 icon = { Icon(tab.icon, contentDescription = tab.label) },
                                 label = { Text(tab.label) },
                             )
@@ -203,19 +261,29 @@ fun LclashApp(
                     .padding(padding),
             ) {
                 pages.SaveableStateProvider(subScreen ?: "tab-$selectedTab") {
-                when (val route = subScreen) {
+                AnimatedContent(
+                    targetState = subScreen ?: "tab-$selectedTab",
+                    transitionSpec = {
+                        if (settings.tabAnimation) fadeIn() togetherWith fadeOut()
+                        else androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+                    },
+                    label = "application-tab",
+                ) { destination ->
+                when (val route = destination.takeUnless { it.startsWith("tab-") }) {
                     "scripts" -> ScriptsScreen(onBack = ::back)
                     "rules" -> RulesScreen(onBack = ::back)
                     "access" -> AccessControlScreen(onBack = ::back)
                     "logs" -> LogsScreen(onBack = ::back)
                     "dns" -> DnsScreen(onBack = ::back)
                     "providers" -> ProvidersScreen(onBack = ::back)
-                    null -> when (selectedTab) {
+                    "connections" -> ConnectionsScreen(runState = runState, onStart = startVpn, onBack = ::back)
+                    null -> when (destination.removePrefix("tab-").toIntOrNull() ?: selectedTab) {
                         0 -> DashboardScreen(
                             runState = runState,
                             onStart = startVpn,
                             onStop = stopVpn,
                             onOpenTab = { selectedTab = it },
+                            onOpenConnections = { subScreen = "connections" },
                             onAddProfile = { addingProfile = true; selectedTab = 2 },
                         )
                         1 -> ProxiesScreen(runState = runState, onOpenProfiles = { selectedTab = 2 }, onProviders = { subScreen = "providers" })
@@ -223,8 +291,7 @@ fun LclashApp(
                             onOpenScripts = { subScreen = "scripts" },
                             openAdd = addingProfile, onAddOpened = { addingProfile = false },
                         )
-                        3 -> ConnectionsScreen(runState = runState, onStart = startVpn)
-                        4 -> ToolsScreen { subScreen = it }
+                        3 -> ToolsScreen { subScreen = it }
                         else -> Unit
                     }
                     else -> SettingsScreen(
@@ -233,6 +300,7 @@ fun LclashApp(
                         onOpenAccessControl = { child("access") }, onOpenLogs = { child("logs") },
                         onOpenDns = { child("dns") }, onOpenProviders = { child("providers") },
                     )
+                }
                 }
                 }
             }

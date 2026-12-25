@@ -117,6 +117,10 @@ class VpnService : SystemVpnService(), ManagedService {
             addDnsServers(options)
             setMtu(MTU)
             configureAccessControl(options)
+            if (options.excludeSelfFromVpn) {
+                runCatching { addDisallowedApplication(packageName) }
+                    .onFailure { GlobalState.log("Unable to exclude Lclash from VPN: $it") }
+            }
             setSession("Lclash")
             setBlocking(false)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

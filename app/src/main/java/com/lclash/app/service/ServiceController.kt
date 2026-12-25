@@ -166,7 +166,11 @@ class ServiceController(private val app: Application) {
             _startedAt.value = 0L
             _lastError.value = error.message ?: error.javaClass.simpleName
             _runState.value = RunState.STOPPED
-            AppGraph.repository.postMessage("启动失败: ${error.message ?: error.javaClass.simpleName}")
+            AppGraph.repository.postMessage(
+                if (AppGraph.repository.settings.value.crashlytics) {
+                    "启动失败: ${error.message ?: error.javaClass.simpleName}"
+                } else "VPN 启动失败",
+            )
             Result.failure(error)
         }
     }

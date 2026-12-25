@@ -72,6 +72,7 @@ private data class ConnectionSnapshotUi(
 fun ConnectionsScreen(
     runState: RunState,
     onStart: () -> Unit,
+    onBack: (() -> Unit)? = null,
 ) {
     val strings = LocalStrings.current
     val repository = AppGraph.repository
@@ -110,6 +111,7 @@ fun ConnectionsScreen(
             } else {
                 null
             },
+            onBack = onBack,
             actions = {
                 if (started) {
                     IconButton(onClick = { search = !search; query = "" }) { Icon(Icons.Rounded.Search, strings["common.search"]) }

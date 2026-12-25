@@ -12,6 +12,7 @@ import org.json.JSONObject
  * provider loads, GEO updates) into reactive state for the Compose UI.
  */
 object CoreEvents {
+    @Volatile private var logsEnabled = false
     private val _delays = MutableStateFlow<Map<String, Int>>(emptyMap())
     val delays = _delays.asStateFlow()
 
@@ -45,6 +46,7 @@ object CoreEvents {
                 if (name.isNotBlank()) setDelay(name, data.optInt("value", -1))
             }
             "log" -> {
+                if (!logsEnabled) return
                 val data = message.optJSONObject("data")
                 val level = data?.optString("type").orEmpty()
                 val payload = data?.optString("payload").orEmpty()
@@ -73,5 +75,10 @@ object CoreEvents {
 
     fun clearLogs() {
         _logs.value = emptyList()
+    }
+
+    fun setLogsEnabled(enabled: Boolean) {
+        logsEnabled = enabled
+        if (!enabled) clearLogs()
     }
 }

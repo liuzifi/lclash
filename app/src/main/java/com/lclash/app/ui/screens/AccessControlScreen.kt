@@ -1,25 +1,32 @@
 package com.lclash.app.ui.screens
 
-import android.content.pm.ApplicationInfo
+import android.content.Context
 import android.content.pm.PackageManager
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -31,9 +38,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lclash.app.AppGraph
 import com.lclash.app.data.AppSettings
@@ -43,10 +54,12 @@ import com.lclash.app.ui.components.SwitchRow
 import com.lclash.service.AccessControlMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 private data class InstalledApp(
     val packageName: String,
     val label: String,
+    val icon: ImageBitmap?,
 )
 
 @Composable
@@ -62,12 +75,7 @@ fun AccessControlScreen(onBack: () -> Unit) {
 
     LaunchedEffect(Unit) {
         apps = withContext(Dispatchers.IO) {
-            loadInstalledApps(context.packageName) { packageName ->
-                runCatching {
-                    val info = context.packageManager.getApplicationInfo(packageName, 0)
-                    context.packageManager.getApplicationLabel(info).toString()
-                }.getOrDefault(packageName)
-            }
+            loadInstalledApps(context, context.packageName)
         }
         loading = false
     }
@@ -203,19 +211,40 @@ fun AccessControlScreen(onBack: () -> Unit) {
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
             ) {
                 items(filtered, key = { it.packageName }) { app ->
                     val checked = app.packageName in selected
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 72.dp)
                             .clickable { toggle(app.packageName) }
-                            .padding(vertical = 2.dp),
+                            .padding(start = 16.dp, end = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Checkbox(checked = checked, onCheckedChange = { toggle(app.packageName) })
+                        Box(
+                            modifier = Modifier.size(48.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            val icon = app.icon
+                            if (icon != null) {
+                                Image(
+                                    bitmap = icon,
+                                    contentDescription = null,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Fit,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Android,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(32.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(16.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = app.label,
@@ -225,12 +254,16 @@ fun AccessControlScreen(onBack: () -> Unit) {
                             )
                             Text(
                                 text = app.packageName,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = { toggle(app.packageName) },
+                        )
                     }
                 }
             }
@@ -239,24 +272,32 @@ fun AccessControlScreen(onBack: () -> Unit) {
 }
 
 private fun loadInstalledApps(
+    context: Context,
     selfPackage: String,
-    labelResolver: (String) -> String,
 ): List<InstalledApp> {
-    val context = AppGraph.application
     val pm = context.packageManager
+    val density = context.resources.displayMetrics.density
+    val iconSize = (48f * density).roundToInt().coerceAtLeast(1)
     val infos = runCatching {
         pm.getInstalledApplications(PackageManager.GET_META_DATA)
     }.getOrDefault(emptyList())
     return infos
         .asSequence()
         .filter { it.packageName != selfPackage }
-        .map { info: ApplicationInfo ->
+        .distinctBy { it.packageName }
+        .map { info ->
+            val label = runCatching {
+                pm.getApplicationLabel(info).toString()
+            }.getOrDefault(info.packageName)
+            val icon = runCatching {
+                pm.getApplicationIcon(info).toBitmap(iconSize, iconSize).asImageBitmap()
+            }.getOrNull()
             InstalledApp(
                 packageName = info.packageName,
-                label = labelResolver(info.packageName),
+                label = label,
+                icon = icon,
             )
         }
-        .distinctBy { it.packageName }
         .sortedBy { it.label.lowercase() }
         .toList()
 }

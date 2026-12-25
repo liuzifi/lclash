@@ -48,6 +48,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lclash.app.AppGraph
 import com.lclash.app.BuildConfig
 import com.lclash.app.data.AppSettings
+import com.lclash.app.data.WebDavProfile
 import com.lclash.app.data.UserAgentPresets
 import com.lclash.app.data.effectiveUserAgent
 import com.lclash.app.ui.LocalStrings
@@ -67,11 +68,13 @@ fun ToolsScreen(open: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     val sections = listOf(
         "tools.more" to listOf(
+            Triple("connections.title", Icons.Rounded.Lan, "connections"),
             Triple("settings.geo", Icons.Rounded.Public, "settings.geo"),
             Triple("settings.logs", Icons.Rounded.ReceiptLong, "logs"),
             Triple("settings.providers", Icons.Rounded.CloudDownload, "providers"),
         ),
         "settings.title" to listOf(
+            Triple("settings.application", Icons.Rounded.AppSettingsAlt, "settings.application"),
             Triple("settings.general", Icons.Rounded.Palette, "settings.general"),
             Triple("settings.backup", Icons.Rounded.Backup, "settings.backup"),
             Triple("settings.accessControl", Icons.Rounded.Apps, "access"),
@@ -85,9 +88,11 @@ fun ToolsScreen(open: (String) -> Unit) {
         ),
     )
     val aliases = mapOf("settings.general" to listOf("settings.theme", "settings.language"),
+        "settings.application" to listOf("settings.autoRun", "settings.lightMode", "settings.tabAnimation", "settings.autoCloseConnections"),
         "settings.core" to listOf("settings.customUserAgent", "settings.logLevel", "settings.customHosts", "settings.unifiedDelay", "settings.tcpConcurrent"),
         "settings.network" to listOf("settings.mixedPort", "settings.systemProxy", "settings.allowBypass", "settings.testUrl", "settings.bypassDomain"),
         "settings.backup" to listOf("settings.webdavUrl", "settings.undoRestore"),
+        "connections.title" to listOf("tab.connections", "dash.quickConnections"),
         "settings.advanced" to listOf("settings.reloadCore"))
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(strings["tools.title"])
@@ -144,6 +149,8 @@ fun SettingsScreen(
     var undoing by remember { mutableStateOf(false) }
     var canUndo by remember { mutableStateOf(repository.hasUndoBackup()) }
     var webdavBusy by remember { mutableStateOf(false) }
+    var editingWebDav by remember { mutableStateOf<WebDavProfile?>(null) }
+    var addingWebDav by remember { mutableStateOf(false) }
 
     fun update(transform: (AppSettings) -> AppSettings) {
         repository.updateSettings(transform)
@@ -236,6 +243,78 @@ fun SettingsScreen(
                     ),
                     selected = settings.language,
                     onSelect = { value -> update { it.copy(language = value) } },
+                )
+            }
+
+            // ------------------------------------------------ application
+            if (page == "settings.application") SectionCard {
+                SwitchRow(
+                    title = strings["settings.autoRun"],
+                    subtitle = strings["settings.autoRunDesc"],
+                    checked = settings.autoRun,
+                    onCheckedChange = { update { it.copy(autoRun = it) } },
+                )
+                SwitchRow(
+                    title = strings["settings.silentLaunch"],
+                    subtitle = strings["settings.silentLaunchDesc"],
+                    checked = settings.silentLaunch,
+                    enabled = settings.autoRun,
+                    onCheckedChange = { value -> update { it.copy(silentLaunch = value) } },
+                )
+                SwitchRow(
+                    title = strings["settings.exclude"],
+                    subtitle = strings["settings.excludeDesc"],
+                    checked = settings.excludeFromVpn,
+                    onCheckedChange = { value -> update { it.copy(excludeFromVpn = value) } },
+                )
+                SwitchRow(
+                    title = strings["settings.lightMode"],
+                    subtitle = strings["settings.lightModeDesc"],
+                    checked = settings.lightMode,
+                    onCheckedChange = { value -> update { it.copy(lightMode = value) } },
+                )
+                Text(strings["settings.lightModeDelay"], style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                ChoiceChips(
+                    options = listOf(1, 3, 5, 10, 15, 30, 60).map { it.toString() to "$it ${strings["settings.minutes"]}" },
+                    selected = settings.lightModeDelayMinutes.toString(),
+                    onSelect = { value -> update { it.copy(lightModeDelayMinutes = value.toInt()) } },
+                )
+                SwitchRow(
+                    title = strings["settings.tabAnimation"],
+                    subtitle = strings["settings.tabAnimationDesc"],
+                    checked = settings.tabAnimation,
+                    onCheckedChange = { value -> update { it.copy(tabAnimation = value) } },
+                )
+                SwitchRow(
+                    title = strings["settings.autoCloseConnections"],
+                    subtitle = strings["settings.autoCloseConnectionsDesc"],
+                    checked = settings.closeConnections,
+                    onCheckedChange = { value -> update { it.copy(closeConnections = value) } },
+                )
+                SwitchRow(
+                    title = strings["settings.logcat"],
+                    subtitle = strings["settings.logcatDesc"],
+                    checked = settings.logcat,
+                    onCheckedChange = { value -> update { it.copy(logcat = value) } },
+                )
+                SwitchRow(
+                    title = strings["settings.onlyStatisticsProxy"],
+                    subtitle = strings["settings.onlyStatisticsProxyDesc"],
+                    checked = settings.onlyStatisticsProxy,
+                    onCheckedChange = { value -> update { it.copy(onlyStatisticsProxy = value) } },
+                )
+                SwitchRow(
+                    title = strings["settings.crashlytics"],
+                    subtitle = strings["settings.crashlyticsDesc"],
+                    checked = settings.crashlytics,
+                    onCheckedChange = { value -> update { it.copy(crashlytics = value) } },
+                )
+                SwitchRow(
+                    title = strings["settings.autoCheckUpdate"],
+                    subtitle = strings["settings.autoCheckUpdateDesc"],
+                    checked = settings.autoCheckUpdate,
+                    onCheckedChange = { value -> update { it.copy(autoCheckUpdate = value) } },
                 )
             }
 
@@ -469,6 +548,36 @@ fun SettingsScreen(
 
             // ----------------------------------------------------- backup
             if (page == "settings.backup") SectionCard {
+                var hasLocalBackup by remember { mutableStateOf(repository.hasLocalBackup()) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            scope.launch {
+                                repository.createLocalBackup()
+                                    .onSuccess { repository.postMessage(it); hasLocalBackup = repository.hasLocalBackup() }
+                                    .onFailure { repository.postMessage(strings.format("settings.saveFailed", it.message ?: "error")) }
+                            }
+                        },
+                    ) { Text(strings["settings.localBackupSave"]) }
+                    OutlinedButton(
+                        modifier = Modifier.weight(1f),
+                        enabled = hasLocalBackup && !restoring,
+                        onClick = {
+                            restoring = true
+                            scope.launch {
+                                repository.restoreLocalBackup()
+                                    .onSuccess {
+                                        repository.postMessage(it.ifBlank { strings["msg.backupRestored"] })
+                                        canUndo = repository.hasUndoBackup()
+                                        controller.reloadConfig()
+                                    }
+                                    .onFailure { repository.postMessage(strings.format("settings.saveFailed", it.message ?: "error")) }
+                                restoring = false
+                            }
+                        },
+                    ) { Text(strings["settings.localBackupRestore"]) }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -548,27 +657,26 @@ fun SettingsScreen(
                     }
                 }
 
-                PersistedTextField(
-                    label = strings["settings.webdavUrl"],
-                    value = settings.webdavUrl,
-                    onValueChange = { value -> update { it.copy(webdavUrl = value.trim()) } },
-                )
-                PersistedTextField(
-                    label = strings["settings.webdavUser"],
-                    value = settings.webdavUser,
-                    onValueChange = { value -> update { it.copy(webdavUser = value.trim()) } },
-                )
-                PersistedTextField(
-                    label = strings["settings.webdavPassword"],
-                    value = settings.webdavPassword,
-                    password = true,
-                    onValueChange = { value -> update { it.copy(webdavPassword = value) } },
-                )
-                PersistedTextField(
-                    label = strings["settings.webdavPath"],
-                    value = settings.webdavPath,
-                    onValueChange = { value -> update { it.copy(webdavPath = value.trim()) } },
-                )
+                Text(strings["settings.webdavProfiles"], style = MaterialTheme.typography.titleSmall)
+                settings.webdavProfiles.forEach { profile ->
+                    Row(Modifier.fillMaxWidth().clickable { update { it.copy(selectedWebDavProfileId = profile.id) } }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(settings.selectedWebDavProfileId == profile.id, onClick = { update { it.copy(selectedWebDavProfileId = profile.id) } })
+                        Column(Modifier.weight(1f)) {
+                            Text(profile.name, maxLines = 1)
+                            Text(profile.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        }
+                        IconButton(onClick = { editingWebDav = profile }) { Icon(Icons.Rounded.Edit, strings["common.edit"]) }
+                        IconButton(onClick = { update { current ->
+                            val rest = current.webdavProfiles - profile
+                            current.copy(webdavProfiles = rest, selectedWebDavProfileId = if (current.selectedWebDavProfileId == profile.id) rest.firstOrNull()?.id.orEmpty() else current.selectedWebDavProfileId)
+                        } }) { Icon(Icons.Rounded.Delete, strings["common.delete"]) }
+                    }
+                }
+                OutlinedButton(onClick = { addingWebDav = true }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Rounded.Add, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(strings["settings.addWebdav"])
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -578,13 +686,14 @@ fun SettingsScreen(
                         enabled = !webdavBusy,
                         onClick = {
                             val current = repository.settings.value
-                            if (current.webdavUrl.isBlank()) {
+                            val target = current.webdavProfiles.firstOrNull { it.id == current.selectedWebDavProfileId }
+                            if (target == null) {
                                 repository.postMessage(strings.format("settings.saveFailed", strings["common.url"]))
                                 return@OutlinedButton
                             }
                             webdavBusy = true
                             scope.launch {
-                                repository.backupToWebDav(current.webdavPassword)
+                                repository.backupToWebDav(target)
                                     .onSuccess { repository.postMessage(it) }
                                     .onFailure {
                                         repository.postMessage(
@@ -606,13 +715,14 @@ fun SettingsScreen(
                         enabled = !webdavBusy,
                         onClick = {
                             val current = repository.settings.value
-                            if (current.webdavUrl.isBlank()) {
+                            val target = current.webdavProfiles.firstOrNull { it.id == current.selectedWebDavProfileId }
+                            if (target == null) {
                                 repository.postMessage(strings.format("settings.saveFailed", strings["common.url"]))
                                 return@OutlinedButton
                             }
                             webdavBusy = true
                             scope.launch {
-                                repository.restoreFromWebDav(current.webdavPassword)
+                                repository.restoreFromWebDav(target)
                                     .onSuccess {
                                         repository.postMessage(it.ifBlank { strings["msg.backupRestored"] })
                                         canUndo = repository.hasUndoBackup()
@@ -640,6 +750,23 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+
+            if (addingWebDav) WebDavProfileDialog(
+                profile = null,
+                onDismiss = { addingWebDav = false },
+                onSave = { profile ->
+                    update { it.copy(webdavProfiles = it.webdavProfiles + profile, selectedWebDavProfileId = profile.id) }
+                    addingWebDav = false
+                },
+            )
+            editingWebDav?.let { profile -> WebDavProfileDialog(
+                profile = profile,
+                onDismiss = { editingWebDav = null },
+                onSave = { edited ->
+                    update { current -> current.copy(webdavProfiles = current.webdavProfiles.map { if (it.id == edited.id) edited else it }) }
+                    editingWebDav = null
+                },
+            ) }
 
             // ----------------------------------------------------- advanced
             if (page == "settings.advanced") SectionCard {
@@ -890,6 +1017,49 @@ private fun ChoiceChips(
             )
         }
     }
+}
+
+@Composable
+private fun WebDavProfileDialog(
+    profile: WebDavProfile?,
+    onDismiss: () -> Unit,
+    onSave: (WebDavProfile) -> Unit,
+) {
+    val strings = LocalStrings.current
+    var name by remember(profile?.id) { mutableStateOf(profile?.name.orEmpty()) }
+    var url by remember(profile?.id) { mutableStateOf(profile?.url.orEmpty()) }
+    var user by remember(profile?.id) { mutableStateOf(profile?.user.orEmpty()) }
+    var password by remember(profile?.id) { mutableStateOf(profile?.password.orEmpty()) }
+    var path by remember(profile?.id) { mutableStateOf(profile?.path ?: "lclash/backup.zip") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings[if (profile == null) "settings.addWebdav" else "common.edit"]) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text(strings["settings.webdavName"]) }, singleLine = true)
+                OutlinedTextField(url, { url = it }, label = { Text(strings["settings.webdavUrl"]) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+                OutlinedTextField(user, { user = it }, label = { Text(strings["settings.webdavUser"]) }, singleLine = true)
+                OutlinedTextField(password, { password = it }, label = { Text(strings["settings.webdavPassword"]) }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                OutlinedTextField(path, { path = it }, label = { Text(strings["settings.webdavPath"]) }, singleLine = true)
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = url.startsWith("https://", true) || url.startsWith("http://", true),
+                onClick = {
+                    onSave(WebDavProfile(
+                        id = profile?.id ?: java.util.UUID.randomUUID().toString(),
+                        name = name.trim().ifBlank { url.trim().substringAfterLast('/').ifBlank { url.trim() } },
+                        url = url.trim(),
+                        user = user.trim(),
+                        password = password,
+                        path = path.trim().ifBlank { "lclash/backup.zip" },
+                    ))
+                },
+            ) { Text(strings["common.save"]) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(strings["common.cancel"]) } },
+    )
 }
 
 @Composable

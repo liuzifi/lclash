@@ -47,6 +47,16 @@ data class AppSettings(
     val darkMode: String = "system",
     val language: String = "system",
     val vpnEnable: Boolean = true,
+    val autoRun: Boolean = false,
+    val silentLaunch: Boolean = false,
+    val closeConnections: Boolean = true,
+    val tabAnimation: Boolean = true,
+    val logcat: Boolean = true,
+    val autoCheckUpdate: Boolean = true,
+    val crashlytics: Boolean = true,
+    val lightMode: Boolean = false,
+    val lightModeDelayMinutes: Int = 5,
+    val excludeFromVpn: Boolean = false,
     val mixedPort: Int = 7890,
     val outboundMode: String = "",
     val dashboardCards: List<String> = listOf("profile", "speed", "mode", "network", "traffic", "lan"),
@@ -56,6 +66,7 @@ data class AppSettings(
     val proxySize: String = "expand",
     val proxyIcons: String = "standard",
     val favoriteGroups: List<String> = emptyList(),
+    val favoriteNodes: List<String> = emptyList(),
     val allowLan: Boolean = false,
     val ipv6: Boolean = false,
     val systemProxy: Boolean = true,
@@ -74,10 +85,8 @@ data class AppSettings(
     val userAgentPreset: String = UserAgentPresets.DEFAULT,
     val customUserAgent: String = "",
     val autoUpdate: Boolean = false,
-    val webdavUrl: String = "",
-    val webdavUser: String = "",
-    val webdavPassword: String = "",
-    val webdavPath: String = "lclash/backup.zip",
+    val webdavProfiles: List<WebDavProfile> = emptyList(),
+    val selectedWebDavProfileId: String = "",
     val geoAutoDownload: Boolean = true,
     val geoBaseUrl: String = "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/",
     // Core config overrides (FlClash general / DNS settings).
@@ -103,6 +112,15 @@ data class AppSettings(
     val dnsFakeIpFilter: List<String> = listOf("*.lan", "localhost.ptlogin2.qq.com"),
 )
 
+data class WebDavProfile(
+    val id: String,
+    val name: String,
+    val url: String,
+    val user: String = "",
+    val password: String = "",
+    val path: String = "lclash/backup.zip",
+)
+
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
@@ -120,6 +138,16 @@ class SettingsStore(context: Context) {
         put("darkMode", s.darkMode)
         put("language", s.language)
         put("vpnEnable", s.vpnEnable)
+        put("autoRun", s.autoRun)
+        put("silentLaunch", s.silentLaunch)
+        put("closeConnections", s.closeConnections)
+        put("tabAnimation", s.tabAnimation)
+        put("logcat", s.logcat)
+        put("autoCheckUpdate", s.autoCheckUpdate)
+        put("crashlytics", s.crashlytics)
+        put("lightMode", s.lightMode)
+        put("lightModeDelayMinutes", s.lightModeDelayMinutes)
+        put("excludeFromVpn", s.excludeFromVpn)
         put("mixedPort", s.mixedPort)
         put("outboundMode", s.outboundMode)
         put("dashboardCards", JSONArray(s.dashboardCards))
@@ -129,6 +157,7 @@ class SettingsStore(context: Context) {
         put("proxySize", s.proxySize)
         put("proxyIcons", s.proxyIcons)
         put("favoriteGroups", JSONArray(s.favoriteGroups))
+        put("favoriteNodes", JSONArray(s.favoriteNodes))
         put("allowLan", s.allowLan)
         put("ipv6", s.ipv6)
         put("systemProxy", s.systemProxy)
@@ -167,10 +196,19 @@ class SettingsStore(context: Context) {
         put("dnsProxyServerNameserver", JSONArray(s.dnsProxyServerNameserver))
         put("dnsFakeIpFilter", JSONArray(s.dnsFakeIpFilter))
         put("autoUpdate", s.autoUpdate)
-        put("webdavUrl", s.webdavUrl)
-        put("webdavUser", s.webdavUser)
-        put("webdavPassword", s.webdavPassword)
-        put("webdavPath", s.webdavPath)
+        put("webdavProfiles", JSONArray().apply {
+            s.webdavProfiles.forEach { profile ->
+                put(JSONObject().apply {
+                    put("id", profile.id)
+                    put("name", profile.name)
+                    put("url", profile.url)
+                    put("user", profile.user)
+                    put("password", profile.password)
+                    put("path", profile.path)
+                })
+            }
+        })
+        put("selectedWebDavProfileId", s.selectedWebDavProfileId)
         put("geoAutoDownload", s.geoAutoDownload)
         put("geoBaseUrl", s.geoBaseUrl)
     }
@@ -191,11 +229,53 @@ class SettingsStore(context: Context) {
         } else {
             storedCustom
         }
+        val storedWebDav = json.optJSONArray("webdavProfiles")?.let { array ->
+            buildList {
+                for (index in 0 until array.length()) {
+                    val item = array.optJSONObject(index) ?: continue
+                    val url = item.optString("url").trim()
+                    if (url.isBlank()) continue
+                    add(WebDavProfile(
+                        id = item.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
+                        name = item.optString("name").ifBlank { url.substringAfterLast('/').ifBlank { url } },
+                        url = url,
+                        user = item.optString("user"),
+                        password = item.optString("password"),
+                        path = item.optString("path", "lclash/backup.zip"),
+                    ))
+                }
+            }
+        } ?: emptyList()
+        val webDavProfiles = if (storedWebDav.isNotEmpty()) storedWebDav else {
+            val legacyUrl = json.optString("webdavUrl").trim()
+            if (legacyUrl.isBlank()) emptyList() else listOf(WebDavProfile(
+                id = "legacy-webdav",
+                name = legacyUrl.substringAfterLast('/').ifBlank { legacyUrl },
+                url = legacyUrl,
+                user = json.optString("webdavUser"),
+                password = json.optString("webdavPassword"),
+                path = json.optString("webdavPath", "lclash/backup.zip"),
+            ))
+        }
+        val requestedWebDavId = json.optString("selectedWebDavProfileId")
+        val selectedWebDavId = requestedWebDavId.takeIf { id -> webDavProfiles.any { it.id == id } }
+            ?: webDavProfiles.firstOrNull()?.id.orEmpty()
         return AppSettings(
             activeProfileId = json.optLong("activeProfileId", defaults.activeProfileId),
             darkMode = json.optString("darkMode", defaults.darkMode),
             language = json.optString("language", defaults.language),
             vpnEnable = json.optBoolean("vpnEnable", defaults.vpnEnable),
+            autoRun = json.optBoolean("autoRun", defaults.autoRun),
+            silentLaunch = json.optBoolean("silentLaunch", defaults.silentLaunch),
+            closeConnections = json.optBoolean("closeConnections", defaults.closeConnections),
+            tabAnimation = json.optBoolean("tabAnimation", defaults.tabAnimation),
+            logcat = json.optBoolean("logcat", defaults.logcat),
+            autoCheckUpdate = json.optBoolean("autoCheckUpdate", defaults.autoCheckUpdate),
+            crashlytics = json.optBoolean("crashlytics", defaults.crashlytics),
+            lightMode = json.optBoolean("lightMode", defaults.lightMode),
+            lightModeDelayMinutes = json.optInt("lightModeDelayMinutes", defaults.lightModeDelayMinutes)
+                .coerceIn(1, 60),
+            excludeFromVpn = json.optBoolean("excludeFromVpn", defaults.excludeFromVpn),
             mixedPort = json.optInt("mixedPort", defaults.mixedPort).coerceIn(1, 65535),
             outboundMode = json.optString("outboundMode", "").takeIf { it in listOf("rule", "global", "direct") }.orEmpty(),
             dashboardCards = json.optJSONArray("dashboardCards")?.toStringList()?.distinct()
@@ -208,6 +288,7 @@ class SettingsStore(context: Context) {
             proxySize = json.optString("proxySize", defaults.proxySize),
             proxyIcons = json.optString("proxyIcons", defaults.proxyIcons),
             favoriteGroups = json.optJSONArray("favoriteGroups")?.toStringList().orEmpty(),
+            favoriteNodes = json.optJSONArray("favoriteNodes")?.toStringList().orEmpty(),
             allowLan = json.optBoolean("allowLan", defaults.allowLan),
             ipv6 = json.optBoolean("ipv6", defaults.ipv6),
             systemProxy = json.optBoolean("systemProxy", defaults.systemProxy),
@@ -246,10 +327,8 @@ class SettingsStore(context: Context) {
             dnsProxyServerNameserver = json.optJSONArray("dnsProxyServerNameserver")?.toStringList() ?: defaults.dnsProxyServerNameserver,
             dnsFakeIpFilter = json.optJSONArray("dnsFakeIpFilter")?.toStringList() ?: defaults.dnsFakeIpFilter,
             autoUpdate = json.optBoolean("autoUpdate", defaults.autoUpdate),
-            webdavUrl = json.optString("webdavUrl", defaults.webdavUrl),
-            webdavUser = json.optString("webdavUser", defaults.webdavUser),
-            webdavPassword = json.optString("webdavPassword", defaults.webdavPassword),
-            webdavPath = json.optString("webdavPath", defaults.webdavPath),
+            webdavProfiles = webDavProfiles,
+            selectedWebDavProfileId = selectedWebDavId,
             geoAutoDownload = json.optBoolean("geoAutoDownload", defaults.geoAutoDownload),
             geoBaseUrl = json.optString("geoBaseUrl", defaults.geoBaseUrl),
         )
@@ -294,5 +373,6 @@ fun AppSettings.vpnOptions(): VpnOptions = VpnOptions(
     bypassDomain = bypassDomain,
     stack = stack.ifBlank { "mixed" },
     routeAddress = routeAddress,
+    excludeSelfFromVpn = excludeFromVpn,
 )
 

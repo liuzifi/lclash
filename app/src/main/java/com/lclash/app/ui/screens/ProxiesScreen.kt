@@ -56,6 +56,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -158,6 +159,11 @@ fun ProxiesScreen(
         }
     }
 
+    val showGlobalGroup = settings.outboundMode.equals("global", ignoreCase = true)
+    val availableGroups = remember(groups, showGlobalGroup) {
+        if (showGlobalGroup) groups else groups.filterNot { it.name == "GLOBAL" }
+    }
+
     if (showSettings) ModalBottomSheet(onDismissRequest = { showSettings = false },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp)) {
@@ -193,7 +199,7 @@ fun ProxiesScreen(
             title = strings["proxies.title"],
             actions = {
                 IconButton(onClick = { search = !search; query = "" }) { Icon(if (search) Icons.Rounded.Close else Icons.Rounded.Search, strings[if (search) "common.close" else "common.search"]) }
-                IconButton(enabled = groups.isNotEmpty(), onClick = { search = false; query = ""; locate = true }) { Icon(Icons.Rounded.Adjust, strings["proxies.locate"]) }
+                IconButton(enabled = availableGroups.isNotEmpty(), onClick = { search = false; query = ""; locate = true }) { Icon(Icons.Rounded.Adjust, strings["proxies.locate"]) }
                 IconButton(onClick = { showSettings = true }) { Icon(Icons.Rounded.Tune, strings["settings.title"]) }
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, strings["tools.more"]) }
@@ -209,8 +215,8 @@ fun ProxiesScreen(
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (search) OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             singleLine = true, placeholder = { Text(strings["common.search"]) }, shape = MaterialTheme.shapes.extraLarge)
-        val visible = remember(groups, query, sort, delays) {
-            groups.map { group ->
+        val visible = remember(availableGroups, query, sort, delays) {
+            availableGroups.map { group ->
                 val nodes = group.options.filter { it.name.contains(query.trim(), true) || it.type.contains(query.trim(), true) }
                 group.copy(options = when (sort) {
                     "name" -> nodes.sortedBy { it.name.lowercase() }
@@ -219,7 +225,7 @@ fun ProxiesScreen(
                 })
             }
         }
-        if (groups.isEmpty() && !loading) {
+        if (availableGroups.isEmpty() && !loading) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(
                     modifier = Modifier.padding(32.dp),
@@ -273,10 +279,6 @@ fun ProxiesScreen(
                                     if ((!tabbed && settings.proxyIcons != "icon") || (tabbed && settings.proxyIcons == "icon")) Text(g.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text("${g.type} (${g.options.size}) · ${g.now}", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
-                                val favorite = g.name in settings.favoriteGroups
-                                IconButton(onClick = { repository.updateSettings { it.copy(favoriteGroups = if (favorite) it.favoriteGroups - g.name else it.favoriteGroups + g.name) } }) {
-                                    Icon(if (favorite) Icons.Rounded.Star else Icons.Rounded.StarBorder, strings["proxies.favorite"])
-                                }
                                 if (!tabbed) {
                                     IconButton(enabled = testing[g.name] != true, onClick = { testGroup(g) }) { Icon(Icons.Rounded.Speed, strings["proxies.testGroup"]) }
                                     Icon(if (open(g)) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
@@ -285,7 +287,14 @@ fun ProxiesScreen(
                         }
                         if (open(g)) items(g.options) { node ->
                             ProxyTile(node, node.name == g.now, delays[node.name] ?: node.delay, settings.proxySize,
-                                { select(g, node) }, { scope.launch { measureDelay(node.name, settings.testUrl) } })
+                                { select(g, node) }, { scope.launch { measureDelay(node.name, settings.testUrl) } },
+                                favorite = !node.isGroup && "${g.name}::${node.name}" in settings.favoriteNodes,
+                                onFavorite = {
+                                    val key = "${g.name}::${node.name}"
+                                    repository.updateSettings { current ->
+                                        current.copy(favoriteNodes = if (key in current.favoriteNodes) current.favoriteNodes - key else current.favoriteNodes + key)
+                                    }
+                                })
                         }
                     }
                 }
@@ -329,8 +338,23 @@ private fun groupIcon(group: ProxyGroupUi) = when (group.type.lowercase()) {
     else -> if (group.name == "GLOBAL") Icons.Rounded.Public else Icons.Rounded.Hub
 }
 
+private const val DelayGoodThresholdMs = 600
+private val DelayGoodColor = Color(0xFF4CAF50)
+private val DelayWarningColor = Color(0xFFC57F0A)
+
 @Composable
-private fun ProxyTile(node: ProxyNodeUi, selected: Boolean, ms: Int?, size: String, select: () -> Unit, test: () -> Unit) {
+private fun proxyDelayColor(ms: Int?): Color {
+    val colors = MaterialTheme.colorScheme
+    return when {
+        ms == null -> colors.onSurfaceVariant
+        ms <= 0 -> colors.error
+        ms < DelayGoodThresholdMs -> DelayGoodColor
+        else -> DelayWarningColor
+    }
+}
+
+@Composable
+private fun ProxyTile(node: ProxyNodeUi, selected: Boolean, ms: Int?, size: String, select: () -> Unit, test: () -> Unit, favorite: Boolean, onFavorite: () -> Unit) {
     val s = LocalStrings.current
     val colors = MaterialTheme.colorScheme
     Card(onClick = select, colors = CardDefaults.cardColors(containerColor = if (selected) colors.primaryContainer else colors.surfaceContainer)) {
@@ -338,16 +362,19 @@ private fun ProxyTile(node: ProxyNodeUi, selected: Boolean, ms: Int?, size: Stri
             Row(Modifier.heightIn(min = if (size == "min") 48.dp else 30.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (selected) Icon(Icons.Rounded.Check, s["proxies.selected"], Modifier.size(16.dp))
                 Text(node.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!node.isGroup) IconButton(onClick = onFavorite, modifier = Modifier.size(32.dp)) {
+                    Icon(if (favorite) Icons.Rounded.Star else Icons.Rounded.StarBorder, s["proxies.favorite"], Modifier.size(18.dp))
+                }
                 if (size == "min") IconButton(onClick = test, modifier = Modifier.width(36.dp)) {
                     if (ms == null) Icon(Icons.Rounded.Speed, s["proxies.delay"], Modifier.size(18.dp))
-                    else Text(if (ms > 0) "$ms" else "×", style = MaterialTheme.typography.labelSmall)
+                    else Text(if (ms > 0) "$ms" else "×", style = MaterialTheme.typography.labelSmall, color = proxyDelayColor(ms))
                 }
             }
             if (size != "min") Row(verticalAlignment = Alignment.CenterVertically) {
                 if (size == "expand") Text(node.type, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
                 TextButton(onClick = test, contentPadding = PaddingValues(0.dp)) {
                     Text(when { ms == null -> s["proxies.delay"]; ms <= 0 -> s["proxies.timeout"]; else -> "$ms ms" },
-                        color = when { ms == null -> colors.onSurfaceVariant; ms <= 0 || ms >= 500 -> colors.error; ms >= 200 -> colors.tertiary; else -> colors.primary },
+                        color = proxyDelayColor(ms),
                         style = MaterialTheme.typography.labelMedium)
                 }
             }
@@ -463,12 +490,8 @@ internal fun ProxyGroupCard(
                             }
                         }
                         if (delayValue != null) {
-                            val (text, color) = when {
-                                delayValue < 0 -> strings["proxies.timeout"] to MaterialTheme.colorScheme.error
-                                delayValue < 200 -> "$delayValue ms" to MaterialTheme.colorScheme.primary
-                                delayValue < 500 -> "$delayValue ms" to MaterialTheme.colorScheme.tertiary
-                                else -> "$delayValue ms" to MaterialTheme.colorScheme.error
-                            }
+                            val text = if (delayValue < 0) strings["proxies.timeout"] else "$delayValue ms"
+                            val color = proxyDelayColor(delayValue)
                             Text(
                                 text = text,
                                 style = MaterialTheme.typography.labelMedium,

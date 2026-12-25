@@ -1,5 +1,10 @@
 package com.lclash.app.ui.screens
 
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+
 import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
@@ -15,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -33,8 +39,16 @@ import kotlinx.coroutines.*
 import org.json.JSONObject
 
 @Composable
-fun DashboardScreen(runState: RunState, onStart: () -> Unit, onStop: () -> Unit, onOpenTab: (Int) -> Unit, onAddProfile: () -> Unit) {
+fun DashboardScreen(
+    runState: RunState,
+    onStart: () -> Unit,
+    onStop: () -> Unit,
+    onOpenTab: (Int) -> Unit,
+    onOpenConnections: () -> Unit,
+    onAddProfile: () -> Unit,
+) {
     val strings = LocalStrings.current
+    val context = LocalContext.current
     val repository = AppGraph.repository
     val controller = AppGraph.controller
     val settings by repository.settings.collectAsStateWithLifecycle()
@@ -45,6 +59,16 @@ fun DashboardScreen(runState: RunState, onStart: () -> Unit, onStop: () -> Unit,
     val started = runState == RunState.STARTED
     val busy = runState == RunState.STARTING || runState == RunState.STOPPING
     val scope = rememberCoroutineScope()
+    val importFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            repository.importFromUri(uri)
+                .onSuccess { result ->
+                    repository.postMessage(result.message.ifBlank { strings["msg.imported"] })
+                    controller.reloadConfig()
+                }
+                .onFailure { repository.postMessage(strings.format("profiles.importFailed", it.message ?: "error")) }
+        }
+    }
     var changing by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     var history by remember(runState) { mutableStateOf(emptyList<Traffic>()) }
@@ -90,11 +114,11 @@ fun DashboardScreen(runState: RunState, onStart: () -> Unit, onStop: () -> Unit,
                     }
                     result
                 }
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, maxLines = 4, overflow = TextOverflow.Ellipsis) }
                     for (row in rows) {
-                        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             for ((id, span) in row) key(id) {
                                 val icon = when (id) {
                                     "profile" -> Icons.Rounded.Article
@@ -109,12 +133,16 @@ fun DashboardScreen(runState: RunState, onStart: () -> Unit, onStop: () -> Unit,
                                     "memory" -> Icons.Rounded.Memory
                                     else -> Icons.Rounded.Tune
                                 }
-                                val tab = when (id) { "profile" -> 2; "traffic", "speed" -> 3; else -> null }
-                                DashboardTile(titles.getValue(id), icon, Modifier.weight(span.toFloat()).fillMaxHeight()
-                                    .then(if (tab != null) Modifier.clickable { onOpenTab(tab) } else Modifier)) {
+                                val tab = when (id) { "profile" -> 2; else -> null }
+                                val clickModifier = when {
+                                    tab != null -> Modifier.clickable { onOpenTab(tab) }
+                                    id == "traffic" || id == "speed" -> Modifier.clickable { onOpenConnections() }
+                                    else -> Modifier
+                                }
+                                DashboardTile(titles.getValue(id), icon, Modifier.weight(span.toFloat()).fillMaxHeight().then(clickModifier)) {
                                     when (id) {
                                         "profile" -> {
-                                            Text(active?.label ?: strings["dash.noProfile"], style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            Text(active?.label ?: strings["dash.noProfile"], style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text(active?.url?.let { android.net.Uri.parse(it).host } ?: strings["profiles.local"], style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             active?.subscription?.takeIf { it.total > 0 }?.let {
                                                 LinearProgressIndicator(progress = { (it.used.toFloat() / it.total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
@@ -143,7 +171,7 @@ fun DashboardScreen(runState: RunState, onStart: () -> Unit, onStop: () -> Unit,
                                             if (id == "wideMode") Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 for (mode in modes) FilterChip(selected == mode, { switch(mode) }, { Text(strings[if (mode.isEmpty()) "common.default" else "dash.$mode"]) }, enabled = !changing && !busy)
                                             } else for (mode in modes) {
-                                                Row(Modifier.fillMaxWidth().clickable(enabled = !changing && !busy) { switch(mode) }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Row(Modifier.fillMaxWidth().clickable(enabled = !changing && !busy) { switch(mode) }.heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
                                                     RadioButton(selected == mode, null)
                                                     Text(strings[if (mode.isEmpty()) "common.default" else "dash.$mode"], Modifier.padding(start = 8.dp))
                                                 }
@@ -154,12 +182,29 @@ fun DashboardScreen(runState: RunState, onStart: () -> Unit, onStop: () -> Unit,
                                             Text(strings["dash.state.${runState.name.lowercase()}"])
                                             Switch(started, { if (it) onStart() else onStop() }, enabled = !busy)
                                         }
-                                        "add" -> OutlinedButton(onClick = onAddProfile, modifier = Modifier.fillMaxWidth()) { Text(strings["profiles.add"]) }
-                                        "favorites" -> FavoriteGroups(settings, runState) { onOpenTab(1) }
+                                        "add" -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            DashboardImportAction(Icons.Rounded.FolderOpen, strings["profiles.fromFile"], Modifier.weight(1f)) { importFile.launch(arrayOf("*/*")) }
+                                            DashboardImportAction(Icons.Rounded.ContentPaste, strings["profiles.fromClipboard"], Modifier.weight(1f)) {
+                                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                val text = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty().trim()
+                                                if (text.isBlank()) repository.postMessage(strings["profiles.contentRequired"])
+                                                else scope.launch {
+                                                    val result = when {
+                                                        text.startsWith("http://") || text.startsWith("https://") -> repository.importProfileFromUrl(text)
+                                                        text.substringBefore("://").lowercase() in setOf("lclash", "clash", "clashmeta", "flclash") -> repository.importFromDeepLink(text)
+                                                        else -> repository.importProfileFromText("剪贴板导入", text)
+                                                    }
+                                                    result.onSuccess { controller.reloadConfig() }
+                                                        .onFailure { repository.postMessage(strings.format("profiles.importFailed", it.message ?: "error")) }
+                                                }
+                                            }
+                                            DashboardImportAction(Icons.Rounded.Link, strings["profiles.addUrl"], Modifier.weight(1f), onAddProfile)
+                                        }
+                                        "favorites" -> FavoriteNodes(settings, runState) { onOpenTab(1) }
                                         "traffic" -> {
                                             Text("↑ ${formatBytes(total.up)}", style = MaterialTheme.typography.titleMedium)
                                             Text("↓ ${formatBytes(total.down)}", style = MaterialTheme.typography.titleMedium)
-                                            Spacer(Modifier.height(12.dp))
+                                            Spacer(Modifier.height(4.dp))
                                             Text(strings["dash.uptime"], style = MaterialTheme.typography.labelMedium)
                                             Text(formatDuration(if (started) (now - startedAt).coerceAtLeast(0L) else 0L))
                                         }
@@ -167,7 +212,7 @@ fun DashboardScreen(runState: RunState, onStart: () -> Unit, onStop: () -> Unit,
                                             Text(if (memory > 0) formatBytes(memory) else "—", style = MaterialTheme.typography.titleLarge)
                                             Text(strings["dash.state.${runState.name.lowercase()}"], style = MaterialTheme.typography.bodySmall)
                                         }
-                                        "quick" -> for (index in listOf(1, 4)) {
+                                        "quick" -> for (index in listOf(1, 3)) {
                                             TextButton(onClick = { onOpenTab(index) }) { Text(strings[if (index == 1) "tab.proxies" else "tab.settings"]) }
                                         }
                                     }
@@ -249,45 +294,64 @@ private fun NetworkTile(local: Boolean, state: RunState) {
 }
 
 @Composable
-private fun FavoriteGroups(settings: AppSettings, state: RunState, openProxies: () -> Unit) {
+private fun FavoriteNodes(settings: AppSettings, state: RunState, openProxies: () -> Unit) {
     val s = LocalStrings.current
     val scope = rememberCoroutineScope()
     val delays by CoreEvents.delays.collectAsStateWithLifecycle()
     var groups by remember { mutableStateOf(emptyList<ProxyGroupUi>()) }
-    var testing by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(settings.favoriteGroups, settings.activeProfileId, state, settings.selectedMap) {
-        groups = loadProxyGroups().filter { it.name in settings.favoriteGroups }
+    LaunchedEffect(settings.favoriteNodes, settings.activeProfileId, state, settings.selectedMap) {
+        groups = loadProxyGroups()
     }
-    if (groups.isEmpty()) TextButton(onClick = openProxies) { Text(s["proxies.favorite"]) }
-    for (group in groups) key(group.name) {
-        ProxyGroupCard(group, delays, testing != null, onSelect = { node ->
+    val favorites = settings.favoriteNodes.mapNotNull { key ->
+        val split = key.indexOf("::")
+        if (split <= 0) null else {
+            val group = groups.firstOrNull { it.name == key.substring(0, split) } ?: return@mapNotNull null
+            val node = group.options.firstOrNull { it.name == key.substring(split + 2) && !it.isGroup } ?: return@mapNotNull null
+            group to node
+        }
+    }
+    if (favorites.isEmpty()) TextButton(onClick = openProxies, contentPadding = PaddingValues(0.dp)) { Text(s["proxies.favorite"]) }
+    for ((group, node) in favorites) key("${group.name}::${node.name}") {
+        val selected = group.now == node.name
+        OutlinedButton(
+            onClick = {
             scope.launch {
                 val error = changeProxyNode(group.name, node.name)
                 if (error.isNullOrBlank()) AppGraph.repository.saveProxySelection(group.name, node.name)
                 else AppGraph.repository.postMessage(s.format("proxies.changeFailed", error))
             }
-        }, onTest = {
-            testing = group.name
-            scope.launch {
-                try {
-                    for (batch in group.options.chunked(6)) coroutineScope {
-                        batch.forEach { node -> launch { measureDelay(node.name, settings.testUrl) } }
-                    }
-                } finally { testing = null }
-            }
-        })
+            },
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.Star, null, Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(node.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(group.name, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val delay = delays[node.name] ?: node.delay
+            if (delay != null) Text(" ${delay}ms", style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+@Composable
+private fun DashboardImportAction(icon: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
+    FilledTonalButton(onClick = onClick, modifier = modifier.heightIn(min = 42.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(icon, null, Modifier.size(18.dp))
+            Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
 @Composable
 private fun DashboardTile(title: String, icon: ImageVector, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
     Card(modifier, shape = MaterialTheme.shapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(icon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                Text(title, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Icon(icon, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                Text(title, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Spacer(Modifier.height(4.dp))
             content()
         }
     }
@@ -296,7 +360,7 @@ private fun DashboardTile(title: String, icon: ImageVector, modifier: Modifier, 
 @Composable
 private fun SpeedChart(history: List<Traffic>) {
     val colors = MaterialTheme.colorScheme
-    Canvas(Modifier.fillMaxWidth().height(76.dp)) {
+    Canvas(Modifier.fillMaxWidth().height(48.dp)) {
         val peak = (history.maxOfOrNull { maxOf(it.up, it.down) } ?: 0L).coerceAtLeast(1L)
         drawLine(colors.outlineVariant, Offset(0f, size.height), Offset(size.width, size.height))
         for (i in 1 until history.size) {

@@ -9,7 +9,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -68,7 +67,7 @@ private fun modifyNodes(doc: NodeDocument, index: Int, node: Map<String, Any?>?,
 }
 
 @Composable
-internal fun ProfileNodesBody(profile: Profile?, addNode: Boolean, onAddConsumed: () -> Unit, onManage: () -> Unit, onSaved: () -> Unit) {
+internal fun ProfileNodesBody(profile: Profile?, addNode: Boolean, onAddConsumed: () -> Unit, onCreateLocalProfile: () -> Unit, onSaved: () -> Unit) {
     val repo = AppGraph.repository
     val s = LocalStrings.current
     val scope = rememberCoroutineScope()
@@ -84,7 +83,7 @@ internal fun ProfileNodesBody(profile: Profile?, addNode: Boolean, onAddConsumed
     }
     LaunchedEffect(addNode, doc, failure) {
         if (!addNode) return@LaunchedEffect
-        if (profile == null) { onAddConsumed(); onManage() }
+        if (profile == null) { onAddConsumed(); onCreateLocalProfile() }
         else if (doc != null) { onAddConsumed(); editing = -1; failure = null }
         else if (failure != null) onAddConsumed()
     }
@@ -102,17 +101,6 @@ internal fun ProfileNodesBody(profile: Profile?, addNode: Boolean, onAddConsumed
         }
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 96.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
-            Card(onClick = onManage, modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(profile?.label ?: s["profiles.nodeMissing"], style = MaterialTheme.typography.titleMedium)
-                        Text(s["profiles.nodeHint"], style = MaterialTheme.typography.bodySmall)
-                    }
-                    Icon(Icons.Rounded.Tune, s["profiles.managed"])
-                }
-            }
-        }
         if (failure != null) item { Text(failure.orEmpty(), color = MaterialTheme.colorScheme.error) }
         if (doc?.nodes?.isEmpty() == true) item { Text(s["profiles.noNodes"], Modifier.padding(16.dp)) }
         itemsIndexed(doc?.nodes.orEmpty()) { index, node ->

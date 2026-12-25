@@ -115,7 +115,6 @@ fun ProfilesScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
     var sorting by remember { mutableStateOf(false) }
-    var managedSettings by remember { mutableStateOf(false) }
     var addNode by remember { mutableStateOf(false) }
     var targetId by rememberSaveable { mutableStateOf<Long?>(null) }
     var previewProfile by remember { mutableStateOf<Profile?>(null) }
@@ -267,7 +266,6 @@ fun ProfilesScreen(
                 }
                 if (nodesMode) {
                     IconButton(onClick = { addNode = true }) { Icon(Icons.Rounded.Add, strings["profiles.addNode"]) }
-                    IconButton(onClick = { managedSettings = true }) { Icon(Icons.Rounded.Tune, strings["profiles.managed"]) }
                 } else {
                     IconButton(onClick = ::updateAll, enabled = !updatingAll && updatingId == null) {
                         if (updatingAll) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -326,7 +324,14 @@ fun ProfilesScreen(
             ProfileNodesBody(
                 profile = nodeTarget, addNode = addNode,
                 onAddConsumed = { addNode = false },
-                onManage = { managedSettings = true },
+                onCreateLocalProfile = {
+                    scope.launch {
+                        val yaml = "proxies: []\nproxy-groups:\n  - {name: Lclash Nodes, type: select, proxies: [DIRECT]}\nrules:\n  - MATCH,Lclash Nodes\n"
+                        repository.importProfileFromText(strings["profiles.nodes"], yaml)
+                            .onSuccess { targetId = it.id; addNode = true }
+                            .onFailure { repository.postMessage(strings["profiles.invalid"]) }
+                    }
+                },
                 onSaved = { if (nodeTarget?.id == activeId) reloadCoreIfNeeded() },
             )
         } else if (visible.isEmpty()) {
@@ -345,12 +350,12 @@ fun ProfilesScreen(
             }
         } else BoxWithConstraints(Modifier.fillMaxSize()) {
             LazyVerticalGrid(
-                columns = GridCells.Fixed((maxWidth.value / 280f).toInt().coerceAtLeast(1)),
+                columns = GridCells.Fixed((maxWidth.value / 240f).toInt().coerceAtLeast(1)),
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 100.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(visible, key = { it.id }) { profile ->
                     val isActive = profile.id == activeId
@@ -429,35 +434,6 @@ fun ProfilesScreen(
                 .onFailure { repository.postMessage(it.message ?: "error") }
         }
     }
-
-    if (managedSettings) AlertDialog(
-        onDismissRequest = { managedSettings = false },
-        title = { Text(strings["profiles.managed"]) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(strings["profiles.nodeManagedHint"], style = MaterialTheme.typography.bodySmall)
-                Text(strings["profiles.nodeTarget"], Modifier.padding(top = 16.dp))
-                localProfiles.forEach { profile ->
-                    Row(Modifier.fillMaxWidth().clickable { targetId = profile.id }.padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(profile.id == nodeTarget?.id, null)
-                        Text(profile.label, Modifier.padding(start = 12.dp))
-                    }
-                }
-                if (localProfiles.isEmpty()) Text(strings["profiles.localOnly"])
-                TextButton(onClick = {
-                    managedSettings = false
-                    scope.launch {
-                        val yaml = "proxies: []\nproxy-groups:\n  - {name: Managed, type: select, proxies: [DIRECT]}\nrules:\n  - MATCH,Managed\n"
-                        repository.importProfileFromText(strings["profiles.nodes"], yaml)
-                            .onSuccess { targetId = it.id; addNode = true }
-                            .onFailure { repository.postMessage(strings["profiles.invalid"]) }
-                    }
-                }) { Text(strings["profiles.createLocal"]) }
-            }
-        },
-        confirmButton = { TextButton(onClick = { managedSettings = false }) { Text(strings["common.ok"]) } },
-    )
 
     previewProfile?.let { profile -> ProfileFileDialog(profile, false, { previewProfile = null }) {} }
     fileProfile?.let { profile -> ProfileFileDialog(profile, true, { fileProfile = null }) {
@@ -566,7 +542,7 @@ private fun ProfileCard(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(enabled = !isActive, onClick = onActivate),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.elevatedCardColors(
             containerColor = if (isActive) MaterialTheme.colorScheme.primaryContainer
             else MaterialTheme.colorScheme.surfaceContainerLow,
@@ -575,21 +551,24 @@ private fun ProfileCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = profile.label,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (isUpdating) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                if (isUpdating) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 else Box {
-                    IconButton(onClick = { more = false; menu = true }) { Icon(Icons.Rounded.MoreVert, strings["tools.more"]) }
+                    IconButton(
+                        onClick = { more = false; menu = true },
+                        modifier = Modifier.size(36.dp),
+                    ) { Icon(Icons.Rounded.MoreVert, strings["tools.more"], Modifier.size(20.dp)) }
                     DropdownMenu(menu, { menu = false }) {
                         fun close(action: () -> Unit) { menu = false; action() }
                         if (!more) {
@@ -618,19 +597,13 @@ private fun ProfileCard(
             } else {
                 strings["profiles.local"]
             }
+            val updatedAt = profile.lastUpdateDate?.let { formatDateTime(it) } ?: strings["profiles.neverUpdated"]
             Text(
-                text = source,
+                text = "$source · ${strings.format("profiles.updatedAt", updatedAt)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-            )
-
-            val updatedAt = profile.lastUpdateDate?.let { formatDateTime(it) } ?: strings["profiles.neverUpdated"]
-            Text(
-                text = strings.format("profiles.updatedAt", updatedAt),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
             if (profile.overwriteType == "script" && profile.scriptId != null) {
@@ -638,25 +611,40 @@ private fun ProfileCard(
                     text = "${strings["profiles.script"]}: ${scriptLabel ?: "#${profile.scriptId}"}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
             if (info != null && info.total > 0) {
-                LinearProgressIndicator(progress = { (info.used.toFloat() / info.total).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LinearProgressIndicator(
+                        progress = { (info.used.toFloat() / info.total).coerceIn(0f, 1f) },
+                        modifier = Modifier.weight(1f).height(4.dp),
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    )
+                    Text(
+                        text = strings.format("profiles.trafficUsed", formatBytes(info.used), formatBytes(info.total)),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+                val expire = if (info.expire > 0) {
+                    strings.format("profiles.expireAt", formatDateTime(info.expireAtMillis))
+                } else {
+                    strings["profiles.neverExpires"]
+                }
                 Text(
-                    text = strings.format("profiles.trafficUsed", formatBytes(info.used), formatBytes(info.total)),
-                    style = MaterialTheme.typography.bodySmall,
+                    text = expire,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = if (info.expire > 0) {
-                        strings.format("profiles.expireAt", formatDateTime(info.expireAtMillis))
-                    } else {
-                        strings["profiles.neverExpires"]
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
 

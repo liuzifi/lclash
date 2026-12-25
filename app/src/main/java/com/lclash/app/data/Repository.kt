@@ -45,6 +45,7 @@ class AppRepository(private val app: Application) {
     private val profilesDir = File(app.filesDir, "profiles").apply { mkdirs() }
     private val scriptsDir = File(app.filesDir, "scripts").apply { mkdirs() }
     private val lastRestoreBackup = File(app.filesDir, "last_restore_backup.zip")
+    private val localBackup = File(app.filesDir, "local_backup.zip")
 
     private val _settings = MutableStateFlow(settingsStore.load())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
@@ -84,6 +85,10 @@ class AppRepository(private val app: Application) {
                 ready.complete(Unit)
             }
         }
+    }
+
+    suspend fun awaitInitialized() {
+        ready.await()
     }
 
     // --------------------------------------------------------------- internals
@@ -720,6 +725,24 @@ class AppRepository(private val app: Application) {
         runCatching { createBackupBytes() }
     }
 
+    fun hasLocalBackup(): Boolean = localBackup.exists() && localBackup.length() > 0L
+
+    suspend fun createLocalBackup(): Result<String> = withContext(Dispatchers.IO) {
+        ready.await()
+        runCatching {
+            localBackup.writeBytes(createBackupBytes())
+            "本地备份已保存 (${localBackup.length() / 1024} KB)"
+        }
+    }
+
+    suspend fun restoreLocalBackup(): Result<String> = withContext(Dispatchers.IO) {
+        ready.await()
+        runCatching {
+            require(hasLocalBackup()) { "没有本地备份" }
+            importBytes(localBackup.readBytes(), "local-backup.zip").getOrThrow().message
+        }
+    }
+
     fun hasUndoBackup(): Boolean = lastRestoreBackup.exists() && lastRestoreBackup.length() > 0L
 
     suspend fun undoLastRestore(): Result<String> = withContext(Dispatchers.IO) {
@@ -740,10 +763,8 @@ class AppRepository(private val app: Application) {
                 put("createdAt", System.currentTimeMillis())
                 put("database", db.exportSnapshot())
                 val sanitized = _settings.value.copy(
-                    webdavUrl = "",
-                    webdavUser = "",
-                    webdavPassword = "",
-                    webdavPath = "lclash/backup.zip",
+                    webdavProfiles = emptyList(),
+                    selectedWebDavProfileId = "",
                 )
                 put("settings", settingsStore.encode(sanitized))
             }
@@ -800,10 +821,8 @@ class AppRepository(private val app: Application) {
             val current = _settings.value
             val imported = settingsStore.decode(settingsJson)
             _settings.value = imported.copy(
-                webdavUrl = current.webdavUrl,
-                webdavUser = current.webdavUser,
-                webdavPassword = current.webdavPassword,
-                webdavPath = current.webdavPath,
+                webdavProfiles = current.webdavProfiles,
+                selectedWebDavProfileId = current.selectedWebDavProfileId,
             )
             settingsStore.save(_settings.value)
         }
@@ -812,20 +831,18 @@ class AppRepository(private val app: Application) {
         reloadAllSync()
     }
 
-    suspend fun backupToWebDav(password: String): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun backupToWebDav(profile: WebDavProfile): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val bytes = createBackup().getOrThrow()
-            val s = _settings.value
-            val client = WebDavClient(s.webdavUrl, s.webdavUser, password, s.webdavPath)
+            val client = WebDavClient(profile.url, profile.user, profile.password, profile.path)
             client.upload(bytes)
-            "已备份到 WebDAV (${bytes.size / 1024} KB)"
+            "已备份到 WebDAV：${profile.name} (${bytes.size / 1024} KB)"
         }
     }
 
-    suspend fun restoreFromWebDav(password: String): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun restoreFromWebDav(profile: WebDavProfile): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val s = _settings.value
-            val client = WebDavClient(s.webdavUrl, s.webdavUser, password, s.webdavPath)
+            val client = WebDavClient(profile.url, profile.user, profile.password, profile.path)
             val bytes = client.download()
             val summary = importBytes(bytes, "webdav-backup.zip").getOrThrow()
             summary.message

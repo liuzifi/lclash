@@ -2,6 +2,8 @@ package com.lclash.app
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -17,6 +19,8 @@ import kotlinx.coroutines.flow.map
 class MainActivity : ComponentActivity() {
     private var incomingLink by mutableStateOf<String?>(null)
     private var vpnRequestTick by mutableIntStateOf(0)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val hideAfterBackground = Runnable { moveTaskToBack(true) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -45,6 +49,25 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIntent(intent)
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        val settings = AppGraph.repository.settings.value
+        if (settings.lightMode) {
+            mainHandler.removeCallbacks(hideAfterBackground)
+            mainHandler.postDelayed(hideAfterBackground, settings.lightModeDelayMinutes * 60_000L)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        mainHandler.removeCallbacks(hideAfterBackground)
+    }
+
+    override fun onDestroy() {
+        mainHandler.removeCallbacks(hideAfterBackground)
+        super.onDestroy()
     }
 
     private fun handleIntent(intent: Intent?) {
