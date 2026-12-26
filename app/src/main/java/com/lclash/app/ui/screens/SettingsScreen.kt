@@ -66,6 +66,7 @@ import com.lclash.app.data.withGeoUrl
 import com.lclash.app.data.withGeoUrls
 import com.lclash.app.ui.LocalStrings
 import com.lclash.app.ui.Strings
+import com.lclash.app.ui.geoEventMessage
 import com.lclash.app.ui.components.ClickRow
 import com.lclash.app.ui.components.LabeledValue
 import com.lclash.app.ui.components.ScreenHeader

@@ -862,13 +862,16 @@ private fun loadInstalledApps(
                 pm.checkPermission(android.Manifest.permission.INTERNET, info.packageName) ==
                     PackageManager.PERMISSION_GRANTED
             }.getOrDefault(false)
+            val lastUpdateTime = runCatching {
+                pm.getPackageInfo(info.packageName, 0).lastUpdateTime
+            }.getOrDefault(0L)
             InstalledApp(
                 packageName = info.packageName,
                 label = label,
                 icon = icon,
                 system = system,
                 internet = internet,
-                lastUpdateTime = info.lastUpdateTime,
+                lastUpdateTime = lastUpdateTime,
                 pinyin = buildPinyin(label),
             )
         }
