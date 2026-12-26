@@ -56,7 +56,6 @@ import com.lclash.app.data.GEO_MIRROR_PRESETS
 import com.lclash.app.data.GeoFileInfo
 import com.lclash.app.data.GeoMirrorPreset
 import com.lclash.app.data.GeoResource
-import com.lclash.app.data.GeoUpdateEvent
 import com.lclash.app.data.WebDavProfile
 import com.lclash.app.data.UserAgentPresets
 import com.lclash.app.data.detectGeoMirrorPreset
@@ -158,6 +157,9 @@ fun SettingsScreen(
     LaunchedEffect(page) {
         if (page == "settings.geo") repository.geo.refresh()
     }
+
+    // GEO progress / completion notices are collected globally in LclashApp so
+    // they are still shown if the user navigates away from Settings.
 
     var editingPort by remember { mutableStateOf(false) }
     var editingTestUrl by remember { mutableStateOf(false) }
@@ -282,7 +284,6 @@ fun SettingsScreen(
                     title = strings["settings.silentLaunch"],
                     subtitle = strings["settings.silentLaunchDesc"],
                     checked = settings.silentLaunch,
-                    enabled = settings.autoRun,
                     onCheckedChange = { value -> update { it.copy(silentLaunch = value) } },
                 )
                 SwitchRow(
@@ -569,7 +570,6 @@ fun SettingsScreen(
                                 repository.geo.updateAll { event ->
                                     repository.postMessage(geoEventMessage(strings, event))
                                 }
-                                controller.reloadConfig()
                             }
                         },
                     )
@@ -1440,15 +1440,6 @@ private fun isValidGeoUrl(value: String): Boolean {
     val uri = runCatching { android.net.Uri.parse(value) }.getOrNull() ?: return false
     val scheme = uri.scheme?.lowercase()
     return (scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()
-}
-
-private fun geoEventMessage(strings: Strings, event: GeoUpdateEvent): String {
-    val name = event.resource.coreType
-    return when {
-        event.error != null -> strings.format("geo.updateFailed", name, event.error)
-        event.skipped -> strings.format("geo.skipped", name)
-        else -> strings.format("geo.updated", name)
-    }
 }
 
 private fun geoFileDescription(file: GeoFileInfo, strings: Strings): String {

@@ -123,11 +123,7 @@ fun LclashApp(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
-            scope.launch {
-                controller.start().onSuccess {
-                    if (repository.settings.value.silentLaunch) (context as? Activity)?.moveTaskToBack(true)
-                }
-            }
+            scope.launch { controller.start() }
         } else {
             repository.postMessage(strings["msg.vpnPermissionDenied"])
         }
@@ -172,26 +168,43 @@ fun LclashApp(
     LaunchedEffect(Unit) {
         repository.awaitInitialized()
         val initial = repository.settings.value
-        if (initial.autoRun && runState == RunState.STOPPED) {
-            if (initial.silentLaunch && SystemVpnService.prepare(context) == null) {
-                scope.launch {
-                    controller.start().onSuccess { (context as? Activity)?.moveTaskToBack(true) }
-                }
-            } else startVpn()
+        if ((initial.autoRun || initial.silentLaunch) && runState == RunState.STOPPED) {
+            startVpn()
         }
     }
 
     LaunchedEffect(incomingLink) {
         val link = incomingLink ?: return@LaunchedEffect
         onConsumeLink()
-        repository.importFromDeepLink(link)
-            .onFailure { repository.postMessage(it.message ?: strings["profiles.importFailed"]) }
+        val result = repository.importFromDeepLink(link)
+        if (result.isSuccess) {
+            controller.reloadConfig()
+        } else {
+            repository.postMessage(result.exceptionOrNull()?.message ?: strings["profiles.importFailed"])
+        }
     }
 
     LaunchedEffect(Unit) {
         repository.events.collect { message ->
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    // Surface every core GEO event globally (like FlClash's notifier): the
+    // "updating" notice when a download starts, and one completion notice per
+    // resource, including scheduled geo-auto-update runs and updates that were
+    // started from Settings before the user navigated away.
+    LaunchedEffect(strings) {
+        launch {
+            repository.geo.updatingEvents.collect { resource ->
+                repository.postMessage(strings.format("geo.updating", resource.coreType))
+            }
+        }
+        launch {
+            repository.geo.completedEvents.collect { event ->
+                repository.postMessage(geoEventMessage(strings, event))
+            }
         }
     }
 

@@ -48,6 +48,9 @@ object ConfigPipeline {
         require(map.isNotEmpty()) { "配置内容为空" }
     }
 
+    fun effectiveMode(settings: AppSettings): String =
+        settings.outboundMode.takeIf { it in OUTBOUND_MODES } ?: "rule"
+
     fun applySettings(
         config: MutableMap<String, Any?>,
         settings: AppSettings,
@@ -62,7 +65,7 @@ object ConfigPipeline {
         config["tproxy-port"] = 0
         // Outbound mode is always owned by app settings (default: rule); a
         // profile-provided `mode` (e.g. direct) must never override the UI choice.
-        config["mode"] = settings.outboundMode.takeIf { it in OUTBOUND_MODES } ?: "rule"
+        config["mode"] = effectiveMode(settings)
         val logLevel = settings.logLevel.lowercase()
         config["log-level"] = if (logLevel in LOG_LEVELS) logLevel else "info"
         config["unified-delay"] = settings.unifiedDelay

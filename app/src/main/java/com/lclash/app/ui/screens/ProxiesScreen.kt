@@ -68,6 +68,7 @@ import com.lclash.app.data.ProxyGroupUi
 import com.lclash.app.data.ProxyNodeUi
 import com.lclash.app.service.RunState
 import com.lclash.app.ui.LocalStrings
+import com.lclash.app.ui.Strings
 import com.lclash.app.ui.components.ScreenHeader
 import com.lclash.core.CoreBridge
 import kotlinx.coroutines.Dispatchers
@@ -125,14 +126,10 @@ fun ProxiesScreen(
     }
 
     fun select(group: ProxyGroupUi, node: ProxyNodeUi) {
-        active = group.name
         scope.launch {
-            val error = changeProxyNode(group.name, node.name)
-            if (error.isNullOrBlank()) {
-                repository.saveProxySelection(group.name, node.name)
+            if (selectProxyNode(group, node, strings)) {
+                active = group.name
                 groups = loadProxyGroups()
-            } else {
-                repository.postMessage(strings.format("proxies.changeFailed", error))
             }
         }
     }
@@ -545,6 +542,36 @@ internal suspend fun loadProxyGroups(): List<ProxyGroupUi> = withContext(Dispatc
             )
         }
     }.getOrDefault(emptyList())
+}
+
+/**
+ * Applies FlClash's proxy selection semantics for both the proxies page and
+ * dashboard favorites: only Selector and URLTest/Fallback groups are
+ * selectable, and clicking the active node of a computed group clears the
+ * manual override ("") so auto selection resumes. Successful switches
+ * persist the selection and clean up live connections per app settings.
+ */
+internal suspend fun selectProxyNode(
+    group: ProxyGroupUi,
+    node: ProxyNodeUi,
+    strings: Strings,
+): Boolean {
+    val type = group.type.lowercase()
+    val computed = type == "urltest" || type == "url-test" || type == "fallback"
+    val selector = type == "selector" || type == "select"
+    if (!selector && !computed) {
+        AppGraph.repository.postMessage(strings["proxies.notSelected"])
+        return false
+    }
+    val target = if (computed && node.name == group.now) "" else node.name
+    val error = changeProxyNode(group.name, target)
+    if (!error.isNullOrBlank()) {
+        AppGraph.repository.postMessage(strings.format("proxies.changeFailed", error))
+        return false
+    }
+    AppGraph.repository.saveProxySelection(group.name, target)
+    AppGraph.controller.cleanupConnections()
+    return true
 }
 
 internal suspend fun changeProxyNode(groupName: String, nodeName: String): String? = withContext(Dispatchers.IO) {

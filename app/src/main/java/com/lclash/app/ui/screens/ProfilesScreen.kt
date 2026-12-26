@@ -367,6 +367,7 @@ fun ProfilesScreen(
                                 runCatching {
                                     val content = withContext(Dispatchers.IO) { repository.profileContent(profile.id) }
                                     repository.importProfileFromText(strings.format("profiles.nameCopy", profile.label), content).getOrThrow()
+                                    reloadCoreIfNeeded()
                                 }.onFailure { repository.postMessage(strings["profiles.invalid"]) }
                             }
                         },

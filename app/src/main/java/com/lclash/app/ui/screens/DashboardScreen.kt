@@ -96,7 +96,7 @@ fun DashboardScreen(
     }
 
     val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
-        val contents = result.contents?.trim().orEmpty()
+        val contents = result?.contents?.trim().orEmpty()
         if (contents.isNotEmpty()) importText(contents, strings["dash.scanQr"])
     }
     val cameraPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -208,7 +208,12 @@ fun DashboardScreen(
                                                     val old = selected
                                                     try {
                                                         repository.updateSettings { it.copy(outboundMode = mode) }
-                                                        if (!controller.reloadConfig()) repository.updateSettings { it.copy(outboundMode = old) }
+                                                        if (controller.reloadConfig()) {
+                                                            controller.cleanupConnections()
+                                                        } else {
+                                                            repository.updateSettings { it.copy(outboundMode = old) }
+                                                            controller.reloadConfig()
+                                                        }
                                                     } finally { changing = false }
                                                 }
                                             }
@@ -484,11 +489,10 @@ private fun FavoriteNodes(settings: AppSettings, state: RunState, openProxies: (
         val selected = group.now == node.name
         OutlinedButton(
             onClick = {
-            scope.launch {
-                val error = changeProxyNode(group.name, node.name)
-                if (error.isNullOrBlank()) AppGraph.repository.saveProxySelection(group.name, node.name)
-                else AppGraph.repository.postMessage(s.format("proxies.changeFailed", error))
-            }
+                scope.launch {
+                    selectProxyNode(group, node, s)
+                    groups = loadProxyGroups()
+                }
             },
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
             modifier = Modifier.fillMaxWidth(),

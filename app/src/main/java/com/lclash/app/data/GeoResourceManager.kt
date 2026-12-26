@@ -5,11 +5,14 @@ import android.content.res.AssetManager
 import com.lclash.app.CoreEvents
 import com.lclash.core.CoreBridge
 import com.lclash.service.GlobalState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
@@ -149,8 +152,21 @@ class GeoResourceManager(private val app: Application) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val pending = ConcurrentHashMap<GeoResource, CompletableDeferred<GeoUpdateEvent>>()
     private val eventIds = AtomicLong(0L)
+    private val claimLock = Any()
     private val _status = MutableStateFlow(GeoStatus(files = snapshotFiles()))
     val status = _status.asStateFlow()
+
+    /** Emits when the core reports a GEO resource has started updating. */
+    private val _updatingEvents = MutableSharedFlow<GeoResource>(extraBufferCapacity = 16)
+    val updatingEvents = _updatingEvents.asSharedFlow()
+
+    /**
+     * Completion events that were not requested through [update] (e.g. the
+     * core's scheduled geo-auto-update). Requested updates return/emit through
+     * their caller instead so UI messages are not posted twice.
+     */
+    private val _completedEvents = MutableSharedFlow<GeoUpdateEvent>(extraBufferCapacity = 16)
+    val completedEvents = _completedEvents.asSharedFlow()
 
     init {
         scope.launch {
@@ -233,7 +249,24 @@ class GeoResourceManager(private val app: Application) {
 
     /** Requests the core to update a single GEO resource and waits for its completion event. */
     suspend fun update(resource: GeoResource): GeoUpdateEvent {
-        if (resource in _status.value.updating) {
+        val deferred = CompletableDeferred<GeoUpdateEvent>()
+        val claimed = synchronized(claimLock) {
+            if (resource in _status.value.updating || pending.containsKey(resource)) {
+                false
+            } else {
+                pending[resource] = deferred
+                _status.update { current ->
+                    current.copy(
+                        updating = current.updating + resource,
+                        busy = true,
+                        error = null,
+                        message = "updating",
+                    )
+                }
+                true
+            }
+        }
+        if (!claimed) {
             return GeoUpdateEvent(
                 id = eventIds.incrementAndGet(),
                 resource = resource,
@@ -241,42 +274,65 @@ class GeoResourceManager(private val app: Application) {
                 completedAt = System.currentTimeMillis(),
             )
         }
-        val deferred = CompletableDeferred<GeoUpdateEvent>()
-        pending[resource] = deferred
-        _status.update { current ->
-            current.copy(
-                updating = current.updating + resource,
-                busy = true,
-                error = null,
-                message = "updating",
-            )
+        try {
+            val requestError = withContext(Dispatchers.IO) {
+                try {
+                    // updateGeoData returns {"result":""} immediately and streams
+                    // progress via geoUpdate messages, so only an explicit error
+                    // object (or a thrown JNI exception) is a failure here.
+                    val raw = CoreBridge.invoke("updateGeoData", resource.coreType)
+                    if (raw.isNullOrBlank()) {
+                        null
+                    } else {
+                        val json = runCatching { JSONObject(raw) }.getOrNull()
+                        val error = json?.optJSONObject("error")
+                        if (error == null) {
+                            null
+                        } else {
+                            error.optString("message").takeIf { it.isNotBlank() } ?: "core error"
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Throwable) {
+                    error.message ?: error.javaClass.simpleName
+                }
+            }
+            if (requestError != null) {
+                val removed = (synchronized(claimLock) { pending.remove(resource) }) === deferred
+                if (removed) return finishWithError(resource, requestError)
+                return deferred.await()
+            }
+            val event = withTimeoutOrNull(UPDATE_TIMEOUT_MS) { deferred.await() }
+            if (event != null) return event
+            val removed = (synchronized(claimLock) { pending.remove(resource) }) === deferred
+            if (!removed) {
+                // A completion event claimed the deferred right at the timeout
+                // boundary; wait for handleGeoUpdate to finish completing it.
+                return deferred.await()
+            }
+            return finishWithError(resource, "timeout")
+        } catch (cancelled: CancellationException) {
+            // The caller left the screen while the download is still running.
+            // Release the claim so the resource does not stay locked; a late
+            // completion event is still applied to the status by the collector.
+            val removed = (synchronized(claimLock) { pending.remove(resource) }) === deferred
+            if (removed) finishCancelled(resource)
+            throw cancelled
         }
-        val requestError = withContext(Dispatchers.IO) {
-            runCatching {
-                // updateGeoData returns {"result":""} immediately and streams
-                // progress via geoUpdate messages, so only an explicit error
-                // object (or a thrown JNI exception) is a failure here.
-                val raw = CoreBridge.invoke("updateGeoData", resource.coreType)
-                if (raw.isNullOrBlank()) return@runCatching null
-                val json = runCatching { JSONObject(raw) }.getOrNull() ?: return@runCatching null
-                val error = json.optJSONObject("error") ?: return@runCatching null
-                error.optString("message").takeIf { it.isNotBlank() } ?: "core error"
-            }.getOrElse { it.message ?: it.javaClass.simpleName }
-        }
-        if (requestError != null) {
-            pending.remove(resource)
-            return finishWithError(resource, requestError)
-        }
-        val event = withTimeoutOrNull(UPDATE_TIMEOUT_MS) { deferred.await() }
-        if (event != null) return event
-        pending.remove(resource)
-        return finishWithError(resource, "timeout")
     }
 
     /** Sequentially updates MMDB -> ASN -> GEOIP -> GEOSITE, like FlClash's update all. */
     suspend fun updateAll(onEvent: (GeoUpdateEvent) -> Unit = {}): List<GeoUpdateEvent> {
-        if (_status.value.updatingAll) return emptyList()
-        _status.update { it.copy(updatingAll = true, busy = true, error = null) }
+        val started = synchronized(claimLock) {
+            if (_status.value.updatingAll || _status.value.updating.isNotEmpty()) {
+                false
+            } else {
+                _status.update { it.copy(updatingAll = true, busy = true, error = null) }
+                true
+            }
+        }
+        if (!started) return emptyList()
         val events = ArrayList<GeoUpdateEvent>(GeoResource.entries.size)
         try {
             for (resource in GeoResource.entries) {
@@ -298,7 +354,10 @@ class GeoResourceManager(private val app: Application) {
     private fun handleGeoUpdate(data: JSONObject?) {
         if (data == null) return
         val type = data.optString("type")
-        val resource = GeoResource.entries.firstOrNull { it.coreType.equals(type, ignoreCase = true) } ?: return
+        val resource = GeoResource.entries.firstOrNull { it.coreType.equals(type, ignoreCase = true) } ?: run {
+            GlobalState.log("Unknown GEO update type: $type")
+            return
+        }
         val updating = data.optBoolean("updating", false)
         if (updating) {
             _status.update { current ->
@@ -309,10 +368,16 @@ class GeoResourceManager(private val app: Application) {
                     message = "updating",
                 )
             }
+            runCatching { _updatingEvents.tryEmit(resource) }
             return
         }
         val skipped = data.optBoolean("skipped", false)
-        val error = data.optString("error").takeIf { it.isNotBlank() }
+        // Go omits empty errors (omitempty) but tolerate explicit JSON null
+        // or the string "null" from other JSON bridges.
+        val error = data.opt("error")
+            ?.takeUnless { it == JSONObject.NULL }
+            ?.toString()
+            ?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
         val event = GeoUpdateEvent(
             id = eventIds.incrementAndGet(),
             resource = resource,
@@ -343,7 +408,12 @@ class GeoResourceManager(private val app: Application) {
                 },
             )
         }
-        pending.remove(resource)?.complete(event)
+        val waiting = synchronized(claimLock) { pending.remove(resource) }
+        if (waiting != null) {
+            waiting.complete(event)
+        } else {
+            runCatching { _completedEvents.tryEmit(event) }
+        }
     }
 
     private fun finishWithError(resource: GeoResource, message: String): GeoUpdateEvent {
@@ -366,6 +436,16 @@ class GeoResourceManager(private val app: Application) {
             )
         }
         return event
+    }
+
+    private fun finishCancelled(resource: GeoResource) {
+        _status.update { current ->
+            val remaining = current.updating - resource
+            current.copy(
+                updating = remaining,
+                busy = current.updatingAll || remaining.isNotEmpty(),
+            )
+        }
     }
 
     private fun writeAsset(name: String, dest: File) {

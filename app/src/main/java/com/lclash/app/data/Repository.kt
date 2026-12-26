@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import com.lclash.core.CoreBridge
 import com.lclash.service.GlobalState
+import com.lclash.service.ServiceConfig
 import com.lclash.service.models.NotificationParams
 import com.lclash.service.models.VpnOptions
 import kotlinx.coroutines.CompletableDeferred
@@ -139,7 +140,12 @@ class AppRepository(private val app: Application) {
     private fun fixActiveSelectionSync() {
         val all = db.profiles()
         val currentId = _settings.value.activeProfileId
-        val active = all.firstOrNull { it.id == currentId } ?: all.firstOrNull()
+        var active = all.firstOrNull { it.id == currentId } ?: all.firstOrNull()
+        // A fresh install starts with a placeholder DIRECT config. Once a real
+        // profile exists, activate it instead of keeping every mode routing to DIRECT.
+        if (active != null && isPlaceholderProfile(active)) {
+            active = all.firstOrNull { !isPlaceholderProfile(it) } ?: active
+        }
         if (active == null) return
         if (active.id != currentId || _settings.value.selectedMap != active.selectedMap) {
             _settings.value = _settings.value.copy(
@@ -148,6 +154,24 @@ class AppRepository(private val app: Application) {
             )
             settingsStore.save(_settings.value)
         }
+    }
+
+    private fun isPlaceholderProfile(profile: Profile): Boolean =
+        profile.url.isBlank() && profileContent(profile.id).trim() == DEFAULT_CONFIG.trim()
+
+    private fun shouldAutoActivateImport(): Boolean {
+        val currentId = _settings.value.activeProfileId
+        if (currentId <= 0L) return true
+        val active = db.profile(currentId) ?: return true
+        return isPlaceholderProfile(active)
+    }
+
+    private fun activateImportedProfileSync(id: Long) {
+        _settings.value = _settings.value.copy(
+            activeProfileId = id,
+            selectedMap = emptyMap(),
+        )
+        settingsStore.save(_settings.value)
     }
 
     private fun readScriptContent(id: Long): String =
@@ -194,12 +218,9 @@ class AppRepository(private val app: Application) {
         ready.await()
         runCatching {
             ConfigPipeline.validateRaw(content)
+            val autoActivate = shouldAutoActivateImport()
             val id = createProfileSync(label, url, content, overwriteType, scriptId)
-            val wasEmpty = _settings.value.activeProfileId <= 0L
-            if (wasEmpty) {
-                _settings.value = _settings.value.copy(activeProfileId = id, selectedMap = emptyMap())
-                settingsStore.save(_settings.value)
-            }
+            if (autoActivate) activateImportedProfileSync(id)
             refreshProfilesSync()
             if (_settings.value.activeProfileId == id) refreshRulesSync()
             if (!silent) postMessage("已导入配置: ${label.ifBlank { "未命名配置" }}")
@@ -225,13 +246,11 @@ class AppRepository(private val app: Application) {
                     ?: "订阅 ${System.currentTimeMillis()}"
                 val used = db.profiles().map { it.label }.toSet()
                 val label = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base ($it)" }.first { it !in used }
+                val autoActivate = shouldAutoActivateImport()
                 val id = createProfileSync(label, target, body)
                 val created = db.profile(id) ?: error("配置写入失败")
                 db.updateProfile(created.copy(subscriptionInfo = fetched.info.toJson()))
-                if (_settings.value.activeProfileId <= 0L) {
-                    _settings.value = _settings.value.copy(activeProfileId = id)
-                    settingsStore.save(_settings.value)
-                }
+                if (autoActivate) activateImportedProfileSync(id)
                 refreshProfilesSync()
                 refreshRulesSync()
                 postMessage("订阅已导入: ${label.ifBlank { "未命名配置" }}")
@@ -421,8 +440,148 @@ class AppRepository(private val app: Application) {
         ready.await()
         val id = activeProfileId().takeIf { it > 0 } ?: error("尚未选择配置")
         val effective = buildEffectiveConfig(id)
+        runCatching { normalizeSelectionsSync(id, effective) }
+            .onFailure { GlobalState.log("Selection normalization failed: $it") }
         File(app.filesDir, "config.yaml").writeText(effective)
         effective
+    }
+
+    private data class SelectionGroup(
+        val name: String,
+        val type: String,
+        val proxies: Set<String>,
+        val dynamic: Boolean,
+        val hidden: Boolean,
+    )
+
+    private fun normalizeGroupType(raw: String): String = when (raw.lowercase()) {
+        "select", "selector" -> "selector"
+        "url-test", "urltest" -> "urltest"
+        "fallback" -> "fallback"
+        "load-balance", "loadbalance" -> "loadbalance"
+        else -> raw.lowercase()
+    }
+
+    /**
+     * Aligns persisted selector overrides with the effective config so the
+     * core never applies a stale group/node (ForceSet would silently fall
+     * back to DIRECT). In global mode GLOBAL is given a usable target
+     * instead of the built-in DIRECT default.
+     */
+    private fun normalizeSelectionsSync(profileId: Long, effective: String) {
+        val config = ConfigPipeline.parseYaml(effective)
+        val proxyNames = (config["proxies"] as? List<*>).orEmpty()
+            .mapNotNull { (it as? Map<*, *>)?.get("name")?.toString()?.takeIf { name -> name.isNotBlank() } }
+        val groups = (config["proxy-groups"] as? List<*>).orEmpty().mapNotNull { item ->
+            val map = item as? Map<*, *> ?: return@mapNotNull null
+            val name = map["name"]?.toString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val listed = (map["proxies"] as? List<*>).orEmpty()
+                .mapNotNull { it?.toString()?.takeIf { name -> name.isNotBlank() } }
+            val uses = (map["use"] as? List<*>).orEmpty().any { it?.toString()?.isNotBlank() == true }
+            val includeAll = map["include-all"] == true
+            val includeAllProxies = includeAll || map["include-all-proxies"] == true
+            val includeAllProviders = includeAll || map["include-all-providers"] == true
+            // Match core parsing: include-all-proxies appends every configured
+            // proxy (optionally filtered by `filter` / repeated per backtick)
+            // to the group's explicit list; include-all-providers / use pull
+            // unknown proxy names from providers and need dynamic checks.
+            val allowed = linkedSetOf<String>().apply { addAll(listed) }
+            var filterUnsupported = false
+            if (includeAllProxies) {
+                val rawFilter = map["filter"]?.toString().orEmpty().trim()
+                if (rawFilter.isEmpty()) {
+                    allowed.addAll(proxyNames)
+                } else {
+                    val patterns = rawFilter.split("`").map { it.trim() }.filter { it.isNotEmpty() }
+                    val regexes = patterns.map { runCatching { Regex(it) }.getOrNull() }
+                    if (regexes.isEmpty() || regexes.any { it == null }) {
+                        // regexp2 patterns cannot be mirrored perfectly here;
+                        // treat the group as dynamic instead of dropping targets.
+                        filterUnsupported = true
+                        allowed.addAll(proxyNames)
+                    } else {
+                        proxyNames.filterTo(allowed) { name -> regexes.any { it!!.containsMatchIn(name) } }
+                    }
+                }
+                if (allowed.isEmpty() && !uses && !includeAllProviders) {
+                    allowed += (map["empty-fallback"]?.toString()?.takeIf { it.isNotBlank() } ?: "COMPATIBLE")
+                }
+            }
+            SelectionGroup(
+                name = name,
+                type = normalizeGroupType(map["type"]?.toString().orEmpty()),
+                proxies = allowed,
+                dynamic = uses || includeAllProviders || filterUnsupported,
+                hidden = map["hidden"] == true,
+            )
+        }
+        val groupByName = groups.associateBy { it.name }
+        // Built-ins that can actually appear in an auto-generated GLOBAL
+        // selector: parseProxies only prepends DIRECT and REJECT to proxyList
+        // (REJECT-DROP/COMPATIBLE/PASS/PASS-RULE are not listed there).
+        val builtins = setOf("DIRECT", "REJECT", "REJECT-DROP", "COMPATIBLE", "PASS", "PASS-RULE")
+        val computedTypes = setOf("urltest", "fallback")
+        val autoGlobalAllowed = linkedSetOf<String>().apply {
+            add("DIRECT")
+            add("REJECT")
+            addAll(proxyNames)
+            addAll(groups.map { it.name })
+            remove("GLOBAL")
+        }
+        val explicitGlobal = groupByName["GLOBAL"]
+        fun validTarget(group: SelectionGroup, target: String): Boolean {
+            // FlClash: URLTest/Fallback clear their manual override with "".
+            if (target.isEmpty()) return group.type in computedTypes
+            if (group.dynamic) return true
+            return target in group.proxies
+        }
+        val current = mergedSelectedMap(profileId)
+        val next = LinkedHashMap<String, String>()
+        for ((groupName, target) in current) {
+            if (groupName == "GLOBAL") {
+                val valid = if (explicitGlobal != null) {
+                    validTarget(explicitGlobal, target)
+                } else {
+                    target.isNotEmpty() && target in autoGlobalAllowed
+                }
+                if (valid) next[groupName] = target
+                continue
+            }
+            val group = groupByName[groupName] ?: continue
+            if (validTarget(group, target)) next[groupName] = target
+        }
+        val mode = ConfigPipeline.effectiveMode(_settings.value)
+        if (mode == "global" && next["GLOBAL"].isNullOrEmpty()) {
+            val picked = if (explicitGlobal != null) {
+                // Only a selector GLOBAL needs a manual target; URLTest /
+                // Fallback / LoadBalance pick their own proxy automatically.
+                if (explicitGlobal.type == "selector") {
+                    explicitGlobal.proxies.firstOrNull { it != "GLOBAL" && it !in builtins }
+                        ?: explicitGlobal.proxies.firstOrNull { it != "GLOBAL" }
+                } else {
+                    null
+                }
+            } else {
+                val selectable = groups.filter { it.name != "GLOBAL" }
+                val defaultGroup = selectable.firstOrNull { it.type == "selector" && !it.hidden }
+                    ?: selectable.firstOrNull { it.type == "selector" }
+                    ?: selectable.firstOrNull { !it.hidden }
+                    ?: selectable.firstOrNull()
+                defaultGroup?.name ?: proxyNames.firstOrNull { it !in builtins }
+            }
+            if (!picked.isNullOrBlank()) next["GLOBAL"] = picked
+        }
+        val profile = db.profile(profileId)
+        val profileSelection = profile?.selectedMap.orEmpty()
+        if (profile != null && profileSelection != next) {
+            db.saveSelection(profileId, next)
+            _profiles.value = db.profiles()
+        }
+        val settings = _settings.value
+        if (settings.selectedMap != next) {
+            _settings.value = settings.copy(selectedMap = next)
+            settingsStore.save(_settings.value)
+        }
     }
 
     fun setupParamsJson(): String {
@@ -436,22 +595,142 @@ class AppRepository(private val app: Application) {
 
     fun vpnOptions(): VpnOptions = _settings.value.vpnOptions()
 
-    fun notificationParams(): NotificationParams = NotificationParams(
-        title = activeProfile()?.label ?: "Lclash",
-        stopText = "STOP",
-        onlyStatisticsProxy = _settings.value.onlyStatisticsProxy,
+    /**
+     * Builds the foreground notification title. Like FlClash, line 1 is the
+     * active profile label and line 2 is the node currently selected in the
+     * effective proxy group. NotificationModule splits the title on '\n' into
+     * contentTitle/contentText, so switching nodes updates the second line.
+     */
+    suspend fun notificationParams(): NotificationParams = withContext(Dispatchers.IO) {
+        val profileName = activeProfile()?.label?.trim().orEmpty()
+        val nodeName = runCatching { currentProxyNodeName() }.getOrDefault("").trim()
+        val title = when {
+            profileName.isEmpty() -> nodeName
+            nodeName.isEmpty() -> profileName
+            else -> "$profileName\n$nodeName"
+        }.ifEmpty { "Lclash" }
+        NotificationParams(
+            title = title,
+            stopText = "STOP",
+            onlyStatisticsProxy = _settings.value.onlyStatisticsProxy,
+        )
+    }
+
+    /** Pushes the latest profile/node title into the running notification. */
+    suspend fun refreshNotificationParams() {
+        val params = runCatching { notificationParams() }.getOrNull() ?: return
+        ServiceConfig.updateNotificationParams(params)
+    }
+
+    private data class NotificationProxyGroup(
+        val name: String,
+        val type: String,
+        val now: String,
+        val all: List<String>,
+        val hidden: Boolean,
     )
+
+    private suspend fun currentProxyNodeName(): String {
+        val mode = ConfigPipeline.effectiveMode(_settings.value)
+        // In direct mode no proxy node is actually used for traffic.
+        if (mode == "direct") return ""
+        val groups = loadNotificationProxyGroups()
+        if (groups.isEmpty()) return ""
+        val id = activeProfileId()
+        val selected = if (id > 0) mergedSelectedMap(id) else _settings.value.selectedMap
+        return computeCurrentNodeName(groups, selected, mode)
+    }
+
+    private suspend fun loadNotificationProxyGroups(): List<NotificationProxyGroup> {
+        val raw = CoreBridge.invoke("getProxies") ?: return emptyList()
+        val json = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyList()
+        if (json.optJSONObject("error") != null) return emptyList()
+        val result = json.optJSONObject("result") ?: return emptyList()
+        val proxies = result.optJSONObject("proxies") ?: return emptyList()
+        val names = LinkedHashSet<String>()
+        fun collect(name: String) {
+            if (name.isNotBlank() && proxies.optJSONObject(name)?.optJSONArray("all") != null) names.add(name)
+        }
+        result.optJSONArray("all")?.let { array ->
+            for (index in 0 until array.length()) collect(array.optString(index))
+        }
+        val keys = proxies.keys()
+        while (keys.hasNext()) collect(keys.next())
+        return names.mapNotNull { name ->
+            val obj = proxies.optJSONObject(name) ?: return@mapNotNull null
+            val all = obj.optJSONArray("all") ?: return@mapNotNull null
+            val options = buildList {
+                for (index in 0 until all.length()) {
+                    val option = all.optString(index)
+                    if (option.isNotBlank()) add(option)
+                }
+            }
+            NotificationProxyGroup(
+                name = name,
+                type = obj.optString("type").lowercase(),
+                now = obj.optString("now").trim(),
+                all = options,
+                hidden = obj.optBoolean("hidden", false),
+            )
+        }
+    }
+
+    /**
+     * Mirrors FlClash's computeCurrentNodeName: pick the effective group for
+     * the current mode, walk nested groups using the core's `now` (falling
+     * back to the persisted selectedMap), and hide built-in targets.
+     */
+    private fun computeCurrentNodeName(
+        groups: List<NotificationProxyGroup>,
+        selectedMap: Map<String, String>,
+        mode: String,
+    ): String {
+        val effective = findEffectiveGroup(groups, mode) ?: return ""
+        var current = effective.name
+        val visited = HashSet<String>()
+        while (visited.add(current)) {
+            val group = groups.firstOrNull { it.name == current } ?: break
+            val next = group.now.ifEmpty { selectedMap[group.name].orEmpty().trim() }
+            if (next.isEmpty()) break
+            current = next
+        }
+        return current.takeIf { it.isNotEmpty() && it !in BUILT_IN_PROXY_NAMES } ?: ""
+    }
+
+    private fun findEffectiveGroup(
+        groups: List<NotificationProxyGroup>,
+        mode: String,
+    ): NotificationProxyGroup? {
+        if (mode == "global") {
+            groups.firstOrNull { it.name == "GLOBAL" }?.let { return it }
+        }
+        groups.firstOrNull { it.name == MANAGED_DEFAULT_GROUP_NAME && it.type == "selector" }?.let { return it }
+        val childNames = HashSet<String>()
+        for (group in groups) {
+            if (group.name == "GLOBAL") continue
+            childNames.addAll(group.all)
+        }
+        var firstSelector: NotificationProxyGroup? = null
+        for (group in groups) {
+            if (group.hidden || group.name == "GLOBAL" || group.type != "selector") continue
+            if (firstSelector == null) firstSelector = group
+            if (group.name !in childNames) return group
+        }
+        if (firstSelector != null) return firstSelector
+        return groups.firstOrNull { !it.hidden && it.name != "GLOBAL" }
+    }
 
     suspend fun saveProxySelection(groupName: String, proxyName: String): Map<String, String> =
         withContext(Dispatchers.IO) {
             val id = activeProfileId()
             if (id <= 0) return@withContext emptyMap()
-            val profile = db.profile(id) ?: return@withContext emptyMap()
-            val next = profile.selectedMap + (groupName to proxyName)
+            if (db.profile(id) == null) return@withContext emptyMap()
+            val next = mergedSelectedMap(id) + (groupName to proxyName)
             db.saveSelection(id, next)
             _settings.value = _settings.value.copy(selectedMap = next)
             settingsStore.save(_settings.value)
             _profiles.value = db.profiles()
+            refreshNotificationParams()
             next
         }
 
@@ -700,6 +979,8 @@ class AppRepository(private val app: Application) {
         }
         // Generic archive: import every YAML file as a separate profile (supports
         // FlClash export folders / subscription archives).
+        val autoActivate = shouldAutoActivateImport()
+        val importedIds = mutableListOf<Long>()
         var imported = 0
         entries.forEach { (name, content) ->
             val lower = name.lowercase()
@@ -709,13 +990,14 @@ class AppRepository(private val app: Application) {
                     runCatching {
                         ConfigPipeline.validateRaw(text)
                         val label = name.substringAfterLast('/').substringBeforeLast('.')
-                        createProfileSync(label.ifBlank { "导入的配置" }, "", text)
+                        importedIds += createProfileSync(label.ifBlank { "导入的配置" }, "", text)
                         imported++
                     }
                 }
             }
         }
         if (imported == 0) error("压缩包中没有可导入的 Clash 配置")
+        if (autoActivate && importedIds.isNotEmpty()) activateImportedProfileSync(importedIds.first())
         refreshProfilesSync()
         fixActiveSelectionSync()
         refreshRulesSync()
@@ -883,6 +1165,15 @@ class AppRepository(private val app: Application) {
     companion object {
         const val BACKUP_FORMAT = "lclash-backup-v1"
         const val DEFAULT_PROFILE_LABEL = "默认配置"
+        private const val MANAGED_DEFAULT_GROUP_NAME = "默认代理"
+        private val BUILT_IN_PROXY_NAMES = setOf(
+            "DIRECT",
+            "REJECT",
+            "REJECT-DROP",
+            "PASS",
+            "COMPATIBLE",
+            "GLOBAL",
+        )
         val DEFAULT_CONFIG = """
             mixed-port: 7890
             allow-lan: false

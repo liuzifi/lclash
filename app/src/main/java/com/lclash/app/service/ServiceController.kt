@@ -12,6 +12,7 @@ import android.os.SystemClock
 import com.lclash.app.AppGraph
 import com.lclash.app.MainActivity
 import com.lclash.core.Core
+import com.lclash.core.CoreBridge
 import com.lclash.service.GlobalState
 import com.lclash.service.ServiceConfig
 import com.lclash.service.VpnService
@@ -108,16 +109,31 @@ class ServiceController(private val app: Application) {
         }
     }
 
+    /** Closes or resets live connections according to the closeConnections setting. */
+    suspend fun cleanupConnections() {
+        val close = AppGraph.repository.settings.value.closeConnections
+        withContext(Dispatchers.IO) {
+            runCatching {
+                CoreBridge.invoke(if (close) "closeConnections" else "resetConnections")
+            }.onFailure { GlobalState.log("Connection cleanup failed: $it") }
+        }
+    }
+
     /** Re-applies the active profile/rules/scripts without restarting the TUN. */
     suspend fun reloadConfig(): Boolean = stateMutex.withLock {
             val state = _runState.value
             if (state == RunState.STOPPING) return@withLock false
-            runCatching { applyCoreConfig() }
-                .onSuccess { _lastError.value = null }
+            val result = runCatching { applyCoreConfig() }
+            result.onSuccess { _lastError.value = null }
                 .onFailure {
                     _lastError.value = it.message ?: it.javaClass.simpleName
                     AppGraph.repository.postMessage("配置重载失败: ${it.message ?: it.javaClass.simpleName}")
-                }.isSuccess
+                }
+            if (result.isSuccess) {
+                runCatching { AppGraph.repository.refreshNotificationParams() }
+                    .onFailure { GlobalState.log("Notification refresh failed: $it") }
+            }
+            result.isSuccess
     }
     private suspend fun applyCoreConfig() = withContext(Dispatchers.IO) {
         AppGraph.repository.prepareCoreFiles()
@@ -150,7 +166,7 @@ class ServiceController(private val app: Application) {
         try {
             applyCoreConfig()
             ServiceConfig.updateVpnOptions(AppGraph.repository.vpnOptions())
-            ServiceConfig.updateNotificationParams(AppGraph.repository.notificationParams())
+            AppGraph.repository.refreshNotificationParams()
             val service = bindVpnService()
             boundService = service
             withContext(Dispatchers.IO) { service.start() }

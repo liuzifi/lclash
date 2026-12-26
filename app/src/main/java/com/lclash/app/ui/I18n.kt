@@ -1,6 +1,7 @@
 package com.lclash.app.ui
 
 import androidx.compose.runtime.staticCompositionLocalOf
+import com.lclash.app.data.GeoUpdateEvent
 import java.util.Locale
 
 /** Lightweight in-app localization so switching language never recreates the activity. */
@@ -9,6 +10,16 @@ class Strings(private val map: Map<String, String>) {
 
     fun format(key: String, vararg args: Any?): String =
         runCatching { String.format(Locale.ROOT, get(key), *args) }.getOrDefault(get(key))
+}
+
+/** Formats a GEO resource update completion notice like FlClash's notifier. */
+internal fun geoEventMessage(strings: Strings, event: GeoUpdateEvent): String {
+    val name = event.resource.coreType
+    return when {
+        event.error != null -> strings.format("geo.updateFailed", name, event.error)
+        event.skipped -> strings.format("geo.skipped", name)
+        else -> strings.format("geo.updated", name)
+    }
 }
 
 object I18n {
@@ -117,6 +128,7 @@ object I18n {
         "proxies.testHint" to "点击节点切换，点击“测速”测试该组延迟",
         "proxies.changeFailed" to "切换节点失败: %s",
         "proxies.changed" to "已切换至 %s",
+        "proxies.notSelected" to "当前策略组不支持手动选择",
         // providers
         "providers.title" to "外部 Provider",
         "providers.hint" to "管理配置中的 proxy-providers / rule-providers，可从远程更新节点或规则集。",
@@ -270,7 +282,7 @@ object I18n {
         "settings.autoRun" to "自动运行核心",
         "settings.autoRunDesc" to "打开应用后自动启动 VPN 核心",
         "settings.silentLaunch" to "静默启动",
-        "settings.silentLaunchDesc" to "启动时直接运行核心，不切换到仪表盘",
+        "settings.silentLaunchDesc" to "启动时直接运行核心，不隐藏应用界面",
         "settings.exclude" to "排除应用",
         "settings.excludeDesc" to "将 Lclash 流量排除在 VPN 代理之外",
         "settings.lightMode" to "轻量模式",
@@ -585,6 +597,7 @@ object I18n {
         "proxies.testHint" to "Tap a node to switch; tap Test to measure latencies for the group",
         "proxies.changeFailed" to "Failed to switch node: %s",
         "proxies.changed" to "Switched to %s",
+        "proxies.notSelected" to "The current proxy group cannot be selected.",
         "providers.title" to "External providers",
         "providers.hint" to "Manage proxy-providers and rule-providers from the active profile and update them remotely.",
         "providers.empty" to "No providers",
@@ -732,7 +745,7 @@ object I18n {
         "settings.autoRun" to "Run core automatically",
         "settings.autoRunDesc" to "Start the VPN core when the app opens",
         "settings.silentLaunch" to "Silent launch",
-        "settings.silentLaunchDesc" to "Start the core without opening the dashboard",
+        "settings.silentLaunchDesc" to "Start the core at launch without hiding the app",
         "settings.exclude" to "Exclude app",
         "settings.excludeDesc" to "Exclude Lclash traffic from the VPN",
         "settings.lightMode" to "Light mode",
