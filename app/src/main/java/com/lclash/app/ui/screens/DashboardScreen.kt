@@ -10,10 +10,14 @@ import androidx.core.content.ContextCompat
 
 import android.os.SystemClock
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -21,16 +25,25 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lclash.app.AppGraph
 import com.lclash.app.CoreEvents
 import com.lclash.app.data.HttpClient
 import com.lclash.app.data.ProxyGroupUi
+import com.lclash.app.data.ProxyNodeUi
 import com.lclash.app.data.AppSettings
 import com.lclash.app.service.RunState
 import com.lclash.app.ui.LocalStrings
@@ -41,6 +54,8 @@ import com.lclash.core.CoreBridge
 import com.lclash.service.models.Traffic
 import com.lclash.service.models.requestCoreTraffic
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import org.json.JSONObject
 
 @Composable
@@ -164,6 +179,14 @@ fun DashboardScreen(
                     for (row in rows) {
                         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             for ((id, span) in row) key(id) {
+                                if (id == "favorites") {
+                                    FavoriteNodesTile(
+                                        settings = settings,
+                                        state = runState,
+                                        modifier = Modifier.weight(span.toFloat()).fillMaxHeight(),
+                                        openProxies = { onOpenTab(1) },
+                                    )
+                                } else {
                                 val icon = when (id) {
                                     "profile" -> Icons.Rounded.Article
                                     "speed" -> Icons.Rounded.ShowChart
@@ -242,7 +265,6 @@ fun DashboardScreen(
                                             }
                                             DashboardImportAction(Icons.Rounded.Link, strings["dash.subscriptionUrl"], Modifier.weight(1f)) { showUrlDialog = true }
                                         }
-                                        "favorites" -> FavoriteNodes(settings, runState) { onOpenTab(1) }
                                         "traffic" -> {
                                             Text("↑ ${formatBytes(total.up)}", style = MaterialTheme.typography.titleMedium)
                                             Text("↓ ${formatBytes(total.down)}", style = MaterialTheme.typography.titleMedium)
@@ -258,6 +280,7 @@ fun DashboardScreen(
                                             TextButton(onClick = { onOpenTab(index) }) { Text(strings[if (index == 1) "tab.proxies" else "tab.settings"]) }
                                         }
                                     }
+                                }
                                 }
                             }
                             val remaining = columns - row.sumOf { it.second }
@@ -278,24 +301,171 @@ fun DashboardScreen(
         }
     }
     if (editing) {
-        var cards by remember { mutableStateOf(settings.dashboardCards) }
-        AlertDialog(onDismissRequest = { editing = false }, title = { Text(strings["dash.edit"]) }, text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                for (id in cards + (titles.keys - cards.toSet())) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(id in cards, { cards = if (it) cards + id else cards - id })
-                        Text(titles.getValue(id), Modifier.weight(1f))
-                        IconButton(enabled = cards.indexOf(id) > 0, onClick = {
-                            val index = cards.indexOf(id)
-                            cards = cards.toMutableList().apply { add(index - 1, removeAt(index)) }
-                        }) { Icon(Icons.Rounded.KeyboardArrowUp, strings["dash.move"]) }
+        val defaultCards = remember { AppSettings().dashboardCards }
+        var order by remember {
+            mutableStateOf(settings.dashboardCards + (titles.keys - settings.dashboardCards.toSet()))
+        }
+        var visible by remember { mutableStateOf(settings.dashboardCards.toSet()) }
+        var draggingId by remember { mutableStateOf<String?>(null) }
+        var dragOffsetY by remember { mutableFloatStateOf(0f) }
+        var dragStartIndex by remember { mutableIntStateOf(-1) }
+        val rowHeight = 56.dp
+        val rowHeightPx = with(LocalDensity.current) { rowHeight.toPx() }
+        fun moveCard(id: String, target: Int) {
+            val from = order.indexOf(id)
+            if (from < 0 || target !in order.indices || from == target) return
+            order = order.toMutableList().apply { add(target, removeAt(from)) }
+        }
+        AlertDialog(
+            onDismissRequest = {
+                editing = false
+                draggingId = null
+            },
+            title = { Text(strings["dash.edit"]) },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    Text(
+                        text = strings["dash.editHint"],
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
+                    order.forEachIndexed { index, id ->
+                        key(id) {
+                            val dragging = draggingId == id
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(rowHeight)
+                                    .zIndex(if (dragging) 1f else 0f)
+                                    .graphicsLayer {
+                                        translationY = if (dragging) dragOffsetY else 0f
+                                        shadowElevation = if (dragging) 6.dp.toPx() else 0f
+                                        shape = RoundedCornerShape(12.dp)
+                                    }
+                                    .background(
+                                        color = if (dragging) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent,
+                                        shape = RoundedCornerShape(12.dp),
+                                    ),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .pointerInput(id, rowHeightPx) {
+                                            detectDragGestures(
+                                                onDragStart = {
+                                                    draggingId = id
+                                                    dragStartIndex = order.indexOf(id)
+                                                    dragOffsetY = 0f
+                                                },
+                                                onDrag = { change, dragAmount ->
+                                                    val activeId = draggingId
+                                                    if (activeId != id) return@detectDragGestures
+                                                    change.consume()
+                                                    dragOffsetY += dragAmount.y
+                                                    if (dragStartIndex >= 0 && rowHeightPx > 0f && order.isNotEmpty()) {
+                                                        val target = (dragStartIndex + (dragOffsetY / rowHeightPx).roundToInt())
+                                                            .coerceIn(0, order.lastIndex)
+                                                        if (target != dragStartIndex) {
+                                                            val from = order.indexOf(id)
+                                                            if (from >= 0 && target in order.indices) {
+                                                                order = order.toMutableList().apply {
+                                                                    add(target, removeAt(from))
+                                                                }
+                                                                dragOffsetY -= (target - dragStartIndex) * rowHeightPx
+                                                                dragStartIndex = target
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                onDragEnd = {
+                                                    draggingId = null
+                                                    dragOffsetY = 0f
+                                                    dragStartIndex = -1
+                                                },
+                                                onDragCancel = {
+                                                    draggingId = null
+                                                    dragOffsetY = 0f
+                                                    dragStartIndex = -1
+                                                },
+                                            )
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DragHandle,
+                                        contentDescription = strings["dash.drag"],
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Text(
+                                    text = titles.getValue(id),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(enabled = index > 0) { moveCard(id, index - 1) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                                        contentDescription = strings["dash.moveUp"],
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                            alpha = if (index > 0) 1f else 0.3f,
+                                        ),
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(enabled = index < order.lastIndex) { moveCard(id, index + 1) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = strings["dash.moveDown"],
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                            alpha = if (index < order.lastIndex) 1f else 0.3f,
+                                        ),
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                Checkbox(id in visible, {
+                                    visible = if (it) visible + id else visible - id
+                                })
+                            }
+                        }
                     }
+                    TextButton(onClick = {
+                        draggingId = null
+                        order = defaultCards + (titles.keys - defaultCards.toSet())
+                        visible = defaultCards.toSet()
+                    }) { Text(strings["common.default"]) }
                 }
-                TextButton(onClick = { cards = AppSettings().dashboardCards }) { Text(strings["common.default"]) }
-            }
-        }, confirmButton = { TextButton(enabled = cards.isNotEmpty(), onClick = {
-            repository.updateSettings { it.copy(dashboardCards = cards) }; editing = false
-        }) { Text(strings["common.save"]) } }, dismissButton = { TextButton(onClick = { editing = false }) { Text(strings["common.cancel"]) } })
+            },
+            confirmButton = {
+                val selected = order.filter { it in visible }
+                TextButton(enabled = selected.isNotEmpty(), onClick = {
+                    repository.updateSettings { it.copy(dashboardCards = selected) }
+                    draggingId = null
+                    editing = false
+                }) { Text(strings["common.save"]) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    draggingId = null
+                    editing = false
+                }) { Text(strings["common.cancel"]) }
+            },
+        )
     }
     if (showUrlDialog) {
         DashboardUrlDialog(
@@ -468,11 +638,19 @@ private fun DashboardUrlDialog(
 }
 
 @Composable
-private fun FavoriteNodes(settings: AppSettings, state: RunState, openProxies: () -> Unit) {
+private fun FavoriteNodesTile(
+    settings: AppSettings,
+    state: RunState,
+    modifier: Modifier,
+    openProxies: () -> Unit,
+) {
     val s = LocalStrings.current
+    val repository = AppGraph.repository
     val scope = rememberCoroutineScope()
     val delays by CoreEvents.delays.collectAsStateWithLifecycle()
     var groups by remember { mutableStateOf(emptyList<ProxyGroupUi>()) }
+    var testingAll by remember { mutableStateOf(false) }
+    val testing = remember { mutableStateMapOf<String, Boolean>() }
     LaunchedEffect(settings.favoriteNodes, settings.activeProfileId, state, settings.selectedMap) {
         groups = loadProxyGroups()
     }
@@ -484,27 +662,207 @@ private fun FavoriteNodes(settings: AppSettings, state: RunState, openProxies: (
             group to node
         }
     }
-    if (favorites.isEmpty()) TextButton(onClick = openProxies, contentPadding = PaddingValues(0.dp)) { Text(s["proxies.favorite"]) }
-    for ((group, node) in favorites) key("${group.name}::${node.name}") {
-        val selected = group.now == node.name
-        OutlinedButton(
-            onClick = {
-                scope.launch {
-                    selectProxyNode(group, node, s)
-                    groups = loadProxyGroups()
-                }
-            },
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Icon(if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.Star, null, Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(node.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(group.name, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val delay = delays[node.name] ?: node.delay
-            if (delay != null) Text(" ${delay}ms", style = MaterialTheme.typography.labelSmall)
+    fun select(group: ProxyGroupUi, node: ProxyNodeUi) {
+        scope.launch {
+            if (selectProxyNode(group, node, s)) groups = loadProxyGroups()
         }
     }
+    fun testNode(node: ProxyNodeUi) {
+        if (testing[node.name] == true) return
+        testing[node.name] = true
+        scope.launch {
+            try {
+                measureDelay(node.name, settings.testUrl)
+            } finally {
+                testing[node.name] = false
+            }
+        }
+    }
+    fun testAll() {
+        if (testingAll) return
+        val targets = favorites.map { it.second }.filter { !it.isGroup }
+        if (targets.isEmpty()) return
+        testingAll = true
+        scope.launch {
+            try {
+                val semaphore = Semaphore(6)
+                coroutineScope {
+                    targets.map { node ->
+                        async {
+                            semaphore.withPermit {
+                                testing[node.name] = true
+                                try {
+                                    measureDelay(node.name, settings.testUrl)
+                                } finally {
+                                    testing[node.name] = false
+                                }
+                            }
+                        }
+                    }.awaitAll()
+                }
+            } finally {
+                testingAll = false
+            }
+        }
+    }
+    fun removeFavorite(group: ProxyGroupUi, node: ProxyNodeUi) {
+        repository.updateSettings { it.copy(favoriteNodes = it.favoriteNodes - "${group.name}::${node.name}") }
+    }
+
+    Card(
+        modifier,
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        Column(
+            Modifier.fillMaxSize().padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 32.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(Icons.Rounded.StarBorder, null, Modifier.size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    text = s["dash.favorites"],
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (favorites.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = !testingAll, onClick = { testAll() }),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (testingAll) CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.Rounded.Bolt, s["proxies.testGroup"], Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            if (favorites.isEmpty()) {
+                TextButton(onClick = openProxies, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp)) {
+                    Text(s["proxies.favorite"])
+                }
+            } else {
+                favorites.forEach { (group, node) ->
+                    key("${group.name}::${node.name}") {
+                        val selected = group.now == node.name
+                        val delay = delays[node.name] ?: node.delay
+                        val delayText = when {
+                            delay == null -> null
+                            delay <= 0 -> s["proxies.timeout"]
+                            else -> "$delay ms"
+                        }
+                        val delayColor = when {
+                            delay == null || delay <= 0 -> MaterialTheme.colorScheme.error
+                            delay < 600 -> FavoriteDelayGoodColor
+                            else -> FavoriteDelayWarningColor
+                        }
+                        val flag = favoriteFlag(node.name)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { select(group, node) }
+                                .padding(vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                contentDescription = if (selected) s["proxies.selected"] else null,
+                                modifier = Modifier.size(20.dp),
+                                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    if (flag.isNotBlank()) Text(flag, style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        text = node.name,
+                                        modifier = Modifier.weight(1f),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Text(
+                                    text = group.name,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            val isTesting = testing[node.name] == true
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 32.dp)
+                                    .widthIn(min = 32.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = { testNode(node) })
+                                    .padding(horizontal = 4.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                when {
+                                    isTesting -> CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                                    delayText != null -> Text(delayText, style = MaterialTheme.typography.labelSmall, color = delayColor, maxLines = 1)
+                                    else -> Icon(Icons.Rounded.Bolt, s["proxies.delay"], Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .clickable { removeFavorite(group, node) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Rounded.Star, s["proxies.favorite"], Modifier.size(19.dp), tint = FavoriteStarColor)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val FavoriteStarColor = Color(0xFFFFC107)
+private val FavoriteDelayGoodColor = Color(0xFF4CAF50)
+private val FavoriteDelayWarningColor = Color(0xFFC57F0A)
+private val FlagEmojiRegex = Regex("\uD83C[\uDDE6-\uDDFF]")
+private val FavoriteRegionFlags = mapOf(
+    "hk" to "🇭🇰", "tw" to "🇹🇼", "mo" to "🇲🇴", "cn" to "🇨🇳",
+    "jp" to "🇯🇵", "kr" to "🇰🇷", "sg" to "🇸🇬", "us" to "🇺🇸",
+    "uk" to "🇬🇧", "gb" to "🇬🇧", "de" to "🇩🇪", "fr" to "🇫🇷",
+    "nl" to "🇳🇱", "ca" to "🇨🇦", "au" to "🇦🇺", "ru" to "🇷🇺",
+    "in" to "🇮🇳", "tr" to "🇹🇷", "br" to "🇧🇷", "my" to "🇲🇾",
+    "th" to "🇹🇭", "vn" to "🇻🇳", "ph" to "🇵🇭", "id" to "🇮🇩",
+    "it" to "🇮🇹", "es" to "🇪🇸", "ch" to "🇨🇭", "se" to "🇸🇪",
+    "fi" to "🇫🇮", "no" to "🇳🇴", "pl" to "🇵🇱", "ua" to "🇺🇦",
+    "ae" to "🇦🇪", "sa" to "🇸🇦", "il" to "🇮🇱", "ar" to "🇦🇷",
+    "mx" to "🇲🇽", "nz" to "🇳🇿", "ie" to "🇮🇪", "be" to "🇧🇪",
+)
+private val FavoriteChineseRegions = mapOf(
+    "香港" to "🇭🇰", "台湾" to "🇹🇼", "台灣" to "🇹🇼", "澳门" to "🇲🇴", "澳門" to "🇲🇴",
+    "日本" to "🇯🇵", "韩国" to "🇰🇷", "韓國" to "🇰🇷", "新加坡" to "🇸🇬",
+    "美国" to "🇺🇸", "美國" to "🇺🇸", "英国" to "🇬🇧", "英國" to "🇬🇧",
+    "德国" to "🇩🇪", "德國" to "🇩🇪", "法国" to "🇫🇷", "法國" to "🇫🇷",
+)
+
+private fun favoriteFlag(name: String): String {
+    if (FlagEmojiRegex.containsMatchIn(name)) return ""
+    for (token in name.lowercase().split(Regex("[^a-z0-9]+"))) {
+        FavoriteRegionFlags[token]?.let { return it }
+    }
+    for ((keyword, flag) in FavoriteChineseRegions) {
+        if (name.contains(keyword)) return flag
+    }
+    return ""
 }
 
 @Composable

@@ -165,6 +165,21 @@ class WebDavClient(
         GlobalState.log("WebDAV target prepared: ${target.substringBefore('?')}")
     }
 
+    /** Mirrors FlClash's ping: an authenticated OPTIONS request to the server root. */
+    fun ping(): Boolean {
+        if (base.isBlank()) return false
+        return runCatching {
+            val result = HttpClient.request(
+                "OPTIONS",
+                base,
+                headers(),
+                connectTimeoutMs = 8_000,
+                readTimeoutMs = 8_000,
+            )
+            result.code in 200..299
+        }.getOrDefault(false)
+    }
+
     fun upload(bytes: ByteArray) {
         if (base.isBlank()) error("请先在设置中填写 WebDAV 地址")
         ensureParentCollections()

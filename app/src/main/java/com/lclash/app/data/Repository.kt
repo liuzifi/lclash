@@ -1117,6 +1117,10 @@ class AppRepository(private val app: Application) {
         reloadAllSync()
     }
 
+    suspend fun checkWebDav(profile: WebDavProfile): Boolean = withContext(Dispatchers.IO) {
+        WebDavClient(profile.url, profile.user, profile.password, profile.path).ping()
+    }
+
     suspend fun backupToWebDav(profile: WebDavProfile): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val bytes = createBackup().getOrThrow()

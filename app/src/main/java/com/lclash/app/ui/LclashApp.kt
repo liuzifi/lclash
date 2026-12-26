@@ -17,11 +17,13 @@ import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -56,6 +58,7 @@ import com.lclash.app.ui.screens.SettingsScreen
 import com.lclash.app.ui.screens.ToolsScreen
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -277,11 +280,18 @@ fun LclashApp(
                 AnimatedContent(
                     targetState = subScreen ?: "tab-$selectedTab",
                     transitionSpec = {
-                        if (settings.tabAnimation) fadeIn() togetherWith fadeOut()
-                        else androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+                        if (settings.tabAnimation) {
+                            // Finish fading the old page out before fading the new page in,
+                            // so two opaque pages never overlap as a double image.
+                            fadeIn(animationSpec = tween(durationMillis = 180, delayMillis = 80)) togetherWith
+                                fadeOut(animationSpec = tween(durationMillis = 80))
+                        } else {
+                            androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+                        }
                     },
                     label = "application-tab",
                 ) { destination ->
+                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 when (val route = destination.takeUnless { it.startsWith("tab-") }) {
                     "scripts" -> ScriptsScreen(onBack = ::back)
                     "rules" -> RulesScreen(onBack = ::back)
@@ -311,6 +321,7 @@ fun LclashApp(
                         onOpenAccessControl = { child("access") }, onOpenLogs = { child("logs") },
                         onOpenDns = { child("dns") }, onOpenProviders = { child("providers") },
                     )
+                }
                 }
                 }
                 }

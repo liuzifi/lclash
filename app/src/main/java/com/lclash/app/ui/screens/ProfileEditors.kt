@@ -1,12 +1,14 @@
 package com.lclash.app.ui.screens
 
+import android.graphics.drawable.ColorDrawable
+import android.os.Build
+import android.view.WindowManager
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -14,27 +16,73 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.lclash.app.AppGraph
 import com.lclash.app.data.Profile
 import com.lclash.app.data.RuleItem
 import com.lclash.app.data.ScriptItem
 import com.lclash.app.ui.LocalStrings
 import com.lclash.app.ui.components.ScreenHeader
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @Composable
-private fun ProfilePage(title: String, back: () -> Unit, actions: @Composable RowScope.() -> Unit, body: @Composable ColumnScope.() -> Unit) {
-    Dialog(onDismissRequest = back, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.safeDrawingPadding().imePadding()) {
+internal fun ProfilePage(title: String, back: () -> Unit, actions: @Composable RowScope.() -> Unit, body: @Composable ColumnScope.() -> Unit) {
+    Dialog(
+        onDismissRequest = back,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        val lightSystemBars = MaterialTheme.colorScheme.background.luminance() > 0.5f
+        SideEffect {
+            dialogWindow?.let { window ->
+                window.attributes = window.attributes.apply {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
+                }
+                window.setLayout(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                )
+                window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+                @Suppress("DEPRECATION")
+                window.clearFlags(
+                    WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or
+                        WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION,
+                )
+                window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+                WindowCompat.setDecorFitsSystemWindows(window, false)
+                @Suppress("DEPRECATION")
+                window.statusBarColor = android.graphics.Color.TRANSPARENT
+                @Suppress("DEPRECATION")
+                window.navigationBarColor = android.graphics.Color.TRANSPARENT
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    @Suppress("DEPRECATION")
+                    window.isStatusBarContrastEnforced = false
+                    @Suppress("DEPRECATION")
+                    window.isNavigationBarContrastEnforced = false
+                }
+                WindowInsetsControllerCompat(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = lightSystemBars
+                    isAppearanceLightNavigationBars = lightSystemBars
+                }
+            }
+        }
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 ScreenHeader(title, onBack = back, actions = actions)
                 body()
             }
@@ -43,18 +91,51 @@ private fun ProfilePage(title: String, back: () -> Unit, actions: @Composable Ro
 }
 
 @Composable
-internal fun ProfileSortDialog(profiles: List<Profile>, onDismiss: () -> Unit, onSave: (List<Long>) -> Unit) {
+internal fun ProfileSortDialog(
+    profiles: List<Profile>,
+    scope: CoroutineScope,
+    onDismiss: () -> Unit,
+    onSave: suspend (List<Long>) -> Result<Unit>,
+) {
     val s = LocalStrings.current
     var rows by remember { mutableStateOf(profiles) }
+    var persisted by remember { mutableStateOf(profiles) }
+    var saving by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val requests = remember { Channel<Unit>(Channel.CONFLATED) }
+    // Save outside dialog lifecycle so closing right after a drag never loses its order.
+    DisposableEffect(scope) {
+        scope.launch {
+            while (true) {
+                requests.receiveCatching().getOrNull() ?: break
+                saving = true
+                failed = false
+                val snapshot = rows
+                val result = onSave(snapshot.map { it.id })
+                if (result.isSuccess) {
+                    persisted = snapshot
+                } else {
+                    rows = persisted
+                    failed = true
+                }
+                saving = false
+            }
+        }
+        onDispose { requests.close() }
+    }
     fun move(id: Long, to: Int) {
         val from = rows.indexOfFirst { it.id == id }
         if (from < 0 || from == to || to !in rows.indices) return
         rows = rows.toMutableList().apply { add(to, removeAt(from)) }
+        failed = false
+        requests.trySend(Unit)
     }
     ProfilePage(s["profiles.sort"], onDismiss, {
-        TextButton(onClick = { onSave(rows.map { it.id }) }) { Text(s["common.save"]) }
+        if (saving) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
     }) {
-        Text(s["profiles.sortHint"], Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall)
+        Text(s["profiles.sortHint"], Modifier.padding(horizontal = 16.dp, vertical = 12.dp), style = MaterialTheme.typography.bodySmall)
+        if (failed) Text(s["profiles.sortFailed"], Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodySmall)
         LazyColumn {
             items(rows, key = { it.id }) { p ->
                 Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -77,65 +158,6 @@ internal fun ProfileSortDialog(profiles: List<Profile>, onDismiss: () -> Unit, o
                 }
             }
         }
-    }
-}
-
-@Composable
-internal fun ProfileFileDialog(profile: Profile, editing: Boolean, onDismiss: () -> Unit, onSaved: () -> Unit) {
-    val repo = AppGraph.repository
-    val s = LocalStrings.current
-    val scope = rememberCoroutineScope()
-    var effective by remember { mutableStateOf(!editing) }
-    var original by remember { mutableStateOf<String?>(null) }
-    var text by remember { mutableStateOf("") }
-    var failure by remember { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
-    var discard by remember { mutableStateOf(false) }
-    LaunchedEffect(profile.id, effective) {
-        original = null
-        failure = false
-        runCatching {
-            if (effective) repo.buildEffectiveConfig(profile.id, preview = true)
-            else withContext(Dispatchers.IO) { repo.profileContent(profile.id) }
-        }.onSuccess { original = it; text = it }.onFailure { failure = true }
-    }
-    val back: () -> Unit = {
-        if (!saving) {
-            if (editing && original != null && original != text) discard = true else onDismiss()
-        }
-    }
-    ProfilePage(profile.label, back, {
-        if (editing) TextButton(enabled = !saving && original != null && text.isNotBlank() && text != original, onClick = {
-            saving = true
-            scope.launch {
-                repo.updateProfileContent(profile.id, text, requireNotNull(original))
-                    .onSuccess { onSaved() }.onFailure { failure = true }
-                saving = false
-            }
-        }) { Text(s["common.save"]) }
-    }) {
-        if (!editing) Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(!effective, { effective = false }, { Text(s["profiles.raw"]) })
-            FilterChip(effective, { effective = true }, { Text(s["profiles.effective"]) })
-        }
-        if (editing && profile.isRemote) Text(s["profiles.remoteEdit"], Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall)
-        if (failure) Text(s["profiles.invalid"], Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
-        if (saving || original == null && !failure) LinearProgressIndicator(Modifier.fillMaxWidth())
-        val style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-        if (original != null) {
-            if (editing) OutlinedTextField(text, { text = it; failure = false }, Modifier.fillMaxSize().padding(12.dp), readOnly = saving, textStyle = style)
-            else {
-                val lines = remember(text) { text.lines() }
-                SelectionContainer {
-                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
-                        items(lines) { line -> Text(line, style = style) }
-                    }
-                }
-            }
-        }
-        if (discard) AlertDialog(onDismissRequest = { discard = false }, title = { Text(s["profiles.unsaved"]) },
-            confirmButton = { TextButton(onClick = onDismiss) { Text(s["profiles.discard"]) } },
-            dismissButton = { TextButton(onClick = { discard = false }) { Text(s["common.cancel"]) } })
     }
 }
 

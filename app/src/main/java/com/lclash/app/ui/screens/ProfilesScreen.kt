@@ -388,11 +388,8 @@ fun ProfilesScreen(
         title = { Text(strings["profiles.failed"]) }, text = { Text(failures.joinToString("\n"), Modifier.verticalScroll(rememberScrollState())) },
         confirmButton = { TextButton(onClick = { failures = emptyList() }) { Text(strings["common.close"]) } })
 
-    if (sorting) ProfileSortDialog(profiles, onDismiss = { sorting = false }) { ids ->
-        scope.launch {
-            repository.reorderProfiles(ids).onSuccess { sorting = false }
-                .onFailure { repository.postMessage(it.message ?: "error") }
-        }
+    if (sorting) ProfileSortDialog(profiles, scope, onDismiss = { sorting = false }) { ids ->
+        repository.reorderProfiles(ids).onFailure { repository.postMessage(it.message ?: strings["profiles.sortFailed"]) }
     }
 
     previewProfile?.let { profile -> ProfileFileDialog(profile, false, { previewProfile = null }) {} }

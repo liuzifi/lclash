@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -56,6 +57,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -264,13 +266,13 @@ fun ProxiesScreen(
                     locate = false
                 }
                 LazyVerticalGrid(GridCells.Fixed(columns), state = state, modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(12.dp, 4.dp, 12.dp, 96.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    contentPadding = PaddingValues(10.dp, 2.dp, 10.dp, 90.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (g in rows) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             Row(Modifier.fillMaxWidth().clickable(enabled = !tabbed && query.isBlank()) {
                                 active = g.name; expanded[g.name] = !open(g)
-                            }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 if (!tabbed && settings.proxyIcons != "none") Icon(groupIcon(g), g.name, Modifier.padding(end = 8.dp))
                                 Column(Modifier.weight(1f)) {
                                     if ((!tabbed && settings.proxyIcons != "icon") || (tabbed && settings.proxyIcons == "icon")) Text(g.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -354,26 +356,40 @@ private fun proxyDelayColor(ms: Int?): Color {
 private fun ProxyTile(node: ProxyNodeUi, selected: Boolean, ms: Int?, size: String, select: () -> Unit, test: () -> Unit, favorite: Boolean, onFavorite: () -> Unit) {
     val s = LocalStrings.current
     val colors = MaterialTheme.colorScheme
-    Card(onClick = select, colors = CardDefaults.cardColors(containerColor = if (selected) colors.primaryContainer else colors.surfaceContainer)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = if (size == "expand") 8.dp else 0.dp)) {
-            Row(Modifier.heightIn(min = if (size == "min") 48.dp else 30.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (selected) Icon(Icons.Rounded.Check, s["proxies.selected"], Modifier.size(16.dp))
-                Text(node.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (!node.isGroup) IconButton(onClick = onFavorite, modifier = Modifier.size(32.dp)) {
-                    Icon(if (favorite) Icons.Rounded.Star else Icons.Rounded.StarBorder, s["proxies.favorite"], Modifier.size(18.dp))
+    val delayLabel = when { ms == null -> s["proxies.delay"]; ms <= 0 -> s["proxies.timeout"]; else -> "$ms ms" }
+    val delayColor = proxyDelayColor(ms)
+    Card(onClick = select, shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = if (selected) colors.primaryContainer else colors.surfaceContainer)) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = if (size == "expand") 4.dp else 1.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 26.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (selected) Icon(Icons.Rounded.Check, s["proxies.selected"], Modifier.size(15.dp))
+                Text(node.name, Modifier.weight(1f).padding(start = if (selected) 2.dp else 0.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!node.isGroup) Box(
+                    modifier = Modifier.size(26.dp).clip(CircleShape).clickable(onClick = onFavorite),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(if (favorite) Icons.Rounded.Star else Icons.Rounded.StarBorder, s["proxies.favorite"], Modifier.size(17.dp), tint = if (favorite) colors.primary else colors.onSurfaceVariant)
                 }
-                if (size == "min") IconButton(onClick = test, modifier = Modifier.width(36.dp)) {
-                    if (ms == null) Icon(Icons.Rounded.Speed, s["proxies.delay"], Modifier.size(18.dp))
-                    else Text(if (ms > 0) "$ms" else "×", style = MaterialTheme.typography.labelSmall, color = proxyDelayColor(ms))
+                if (size == "min") Box(
+                    modifier = Modifier.heightIn(min = 26.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = test).padding(horizontal = 4.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (ms == null) Icon(Icons.Rounded.Speed, s["proxies.delay"], Modifier.size(16.dp), tint = delayColor)
+                    else Text(delayLabel, style = MaterialTheme.typography.labelSmall, color = delayColor, maxLines = 1)
                 }
             }
-            if (size != "min") Row(verticalAlignment = Alignment.CenterVertically) {
-                if (size == "expand") Text(node.type, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
-                TextButton(onClick = test, contentPadding = PaddingValues(0.dp)) {
-                    Text(when { ms == null -> s["proxies.delay"]; ms <= 0 -> s["proxies.timeout"]; else -> "$ms ms" },
-                        color = proxyDelayColor(ms),
-                        style = MaterialTheme.typography.labelMedium)
-                }
+            if (size != "min") Row(Modifier.fillMaxWidth().heightIn(min = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (size == "expand") Text(node.type, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                else Spacer(Modifier.weight(1f))
+                Text(
+                    text = delayLabel,
+                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = test).padding(horizontal = 3.dp, vertical = 1.dp),
+                    color = delayColor,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                )
             }
         }
     }

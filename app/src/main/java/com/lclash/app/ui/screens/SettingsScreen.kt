@@ -2,9 +2,11 @@ package com.lclash.app.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -44,7 +47,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -597,6 +604,17 @@ fun SettingsScreen(
             // ----------------------------------------------------- backup
             if (page == "settings.backup") SectionCard {
                 var hasLocalBackup by remember { mutableStateOf(repository.hasLocalBackup()) }
+                val selectedWebDav = settings.webdavProfiles.firstOrNull { it.id == settings.selectedWebDavProfileId }
+                var webDavProbe by remember { mutableStateOf<WebDavProfile?>(null) }
+                var webDavConnected by remember { mutableStateOf<Boolean?>(null) }
+                // Probe automatically whenever the active location changes (switch, add, edit).
+                LaunchedEffect(selectedWebDav) {
+                    webDavProbe = selectedWebDav
+                    webDavConnected = null
+                    if (selectedWebDav != null) {
+                        webDavConnected = repository.checkWebDav(selectedWebDav)
+                    }
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         modifier = Modifier.weight(1f),
@@ -718,6 +736,32 @@ fun SettingsScreen(
                             val rest = current.webdavProfiles - profile
                             current.copy(webdavProfiles = rest, selectedWebDavProfileId = if (current.selectedWebDavProfileId == profile.id) rest.firstOrNull()?.id.orEmpty() else current.selectedWebDavProfileId)
                         } }) { Icon(Icons.Rounded.Delete, strings["common.delete"]) }
+                    }
+                }
+                if (selectedWebDav != null) {
+                    val webDavStatus = if (webDavProbe == selectedWebDav) webDavConnected else null
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Rounded.AccountCircle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(selectedWebDav.user.ifBlank { selectedWebDav.name }, maxLines = 1)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    strings["settings.webdavConnectivity"],
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                WebDavConnectivityIndicator(webDavStatus, strings)
+                            }
+                        }
                     }
                 }
                 OutlinedButton(onClick = { addingWebDav = true }, modifier = Modifier.fillMaxWidth()) {
@@ -1101,6 +1145,22 @@ private fun ChoiceChips(
                 label = { Text(label) },
             )
         }
+    }
+}
+
+@Composable
+private fun WebDavConnectivityIndicator(connected: Boolean?, strings: Strings) {
+    when (connected) {
+        null -> CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.5.dp)
+        else -> Box(
+            modifier = Modifier
+                .size(12.dp)
+                .clip(CircleShape)
+                .background(if (connected) Color(0xFF4CAF50) else MaterialTheme.colorScheme.error)
+                .semantics {
+                    contentDescription = strings[if (connected) "settings.webdavConnected" else "settings.webdavFailed"]
+                },
+        )
     }
 }
 
