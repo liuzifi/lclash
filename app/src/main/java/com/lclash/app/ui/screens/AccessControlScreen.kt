@@ -59,12 +59,14 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -92,6 +94,8 @@ import com.lclash.app.AppGraph
 import com.lclash.app.data.AppSettings
 import com.lclash.app.ui.LocalStrings
 import com.lclash.app.ui.components.ScreenHeader
+import com.lclash.app.ui.components.SectionCard
+import com.lclash.app.ui.components.SwitchRow
 import com.lclash.service.AccessControlMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -441,6 +445,9 @@ fun AccessControlScreen(onBack: () -> Unit) {
                 singleLine = true,
                 shape = MaterialTheme.shapes.extraLarge,
                 placeholder = { Text(strings["access.search"]) },
+                leadingIcon = {
+                    Icon(Icons.Rounded.Search, contentDescription = null)
+                },
                 trailingIcon = {
                     if (query.isNotEmpty()) {
                         IconButton(onClick = {
@@ -454,6 +461,33 @@ fun AccessControlScreen(onBack: () -> Unit) {
             )
         }
 
+        Spacer(Modifier.height(6.dp))
+
+        SectionCard(modifier = Modifier.padding(horizontal = 16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = description(),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = strings.format("access.selectedCount", visibleSelectedCount),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Switch(
+                    checked = draft.enable,
+                    onCheckedChange = { draft = draft.copy(enable = it) },
+                )
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -462,80 +496,34 @@ fun AccessControlScreen(onBack: () -> Unit) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    // DisabledMask dims banner + list together, like FlClash.
+                    // DisabledMask dims the list while access control is off.
                     .alpha(if (draft.enable) 1f else 0.45f),
             ) {
-                Spacer(Modifier.height(6.dp))
-
-                // Banner: mode description + selected count badge.
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                when {
+                    loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
+                    }
+                    viewApps.isEmpty() -> Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = description(),
+                            text = strings[if (apps.isEmpty()) "access.noData" else "access.noApps"],
                             style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Spacer(Modifier.width(8.dp))
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(strings["access.selected"], style = MaterialTheme.typography.labelLarge)
-                                Spacer(Modifier.width(4.dp))
-                                Text("$visibleSelectedCount", style = MaterialTheme.typography.labelLarge)
-                            }
-                        }
                     }
-                }
-
-                Spacer(Modifier.height(4.dp))
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                ) {
-                    when {
-                        loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
-                        }
-                        viewApps.isEmpty() -> Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = strings[if (apps.isEmpty()) "access.noData" else "access.noApps"],
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    else -> LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(top = 8.dp, bottom = 104.dp),
+                    ) {
+                        items(viewApps, key = { it.packageName }) { app ->
+                            PackageRow(
+                                app = app,
+                                checked = app.packageName in selectedSet,
+                                enabled = draft.enable,
+                                onToggle = { toggle(app.packageName) },
                             )
-                        }
-                        else -> LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(top = 4.dp, bottom = 104.dp),
-                        ) {
-                            items(viewApps, key = { it.packageName }) { app ->
-                                PackageRow(
-                                    app = app,
-                                    checked = app.packageName in selectedSet,
-                                    enabled = draft.enable,
-                                    onToggle = { toggle(app.packageName) },
-                                )
-                            }
                         }
                     }
                 }
@@ -553,7 +541,7 @@ fun AccessControlScreen(onBack: () -> Unit) {
                         ),
                 )
             }
-            if (!loading) {
+            if (!loading && draft.enable) {
                 ExtendedFloatingActionButton(
                     onClick = ::toggleSelectAll,
                     modifier = Modifier
@@ -577,6 +565,7 @@ fun AccessControlScreen(onBack: () -> Unit) {
         ModalBottomSheet(
             onDismissRequest = { showPanel = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface,
         ) {
             AccessControlPanel(
                 draft = draft,
@@ -679,160 +668,124 @@ private fun AccessControlPanel(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(bottom = 32.dp),
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
             text = strings["access.settingsTitle"],
-            style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(vertical = 2.dp),
         )
 
-        AccessPanelSection(strings["access.mode"]) {
+        SectionCard {
+            SwitchRow(
+                title = strings["access.enable"],
+                subtitle = strings["access.enableDesc"],
+                checked = draft.enable,
+                onCheckedChange = { onDraftChange(draft.copy(enable = it)) },
+            )
+        }
+
+        SectionCard {
+            Text(
+                text = strings["access.mode"],
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                AccessInfoCard(
-                    icon = Icons.Rounded.Adjust,
-                    label = strings["access.whitelist"],
+                FilterChip(
                     selected = draft.mode == AccessControlMode.ACCEPT_SELECTED,
                     onClick = { onModeChange(AccessControlMode.ACCEPT_SELECTED) },
+                    label = { Text(strings["access.whitelist"]) },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Adjust, contentDescription = null, modifier = Modifier.size(18.dp))
+                    },
                 )
-                AccessInfoCard(
-                    icon = Icons.Rounded.Block,
-                    label = strings["access.blacklist"],
+                FilterChip(
                     selected = draft.mode == AccessControlMode.REJECT_SELECTED,
                     onClick = { onModeChange(AccessControlMode.REJECT_SELECTED) },
+                    label = { Text(strings["access.blacklist"]) },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Block, contentDescription = null, modifier = Modifier.size(18.dp))
+                    },
                 )
             }
+            Text(
+                text = if (draft.mode == AccessControlMode.ACCEPT_SELECTED) {
+                    strings["access.allowDesc"]
+                } else {
+                    strings["access.notAllowDesc"]
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
-        AccessPanelSection(strings["access.sort"]) {
+        SectionCard {
+            Text(
+                text = strings["access.sort"],
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                AccessInfoCard(
-                    icon = Icons.Rounded.Sort,
-                    label = strings["access.sortDefault"],
+                FilterChip(
                     selected = draft.sort == ACCESS_SORT_NONE,
                     onClick = { onDraftChange(draft.copy(sort = ACCESS_SORT_NONE)) },
+                    label = { Text(strings["access.sortDefault"]) },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Sort, contentDescription = null, modifier = Modifier.size(18.dp))
+                    },
                 )
-                AccessInfoCard(
-                    icon = Icons.Rounded.SortByAlpha,
-                    label = strings["access.sortName"],
+                FilterChip(
                     selected = draft.sort == ACCESS_SORT_NAME,
                     onClick = { onDraftChange(draft.copy(sort = ACCESS_SORT_NAME)) },
+                    label = { Text(strings["access.sortName"]) },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.SortByAlpha, contentDescription = null, modifier = Modifier.size(18.dp))
+                    },
                 )
-                AccessInfoCard(
-                    icon = Icons.Rounded.Timeline,
-                    label = strings["access.sortTime"],
+                FilterChip(
                     selected = draft.sort == ACCESS_SORT_TIME,
                     onClick = { onDraftChange(draft.copy(sort = ACCESS_SORT_TIME)) },
+                    label = { Text(strings["access.sortTime"]) },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Timeline, contentDescription = null, modifier = Modifier.size(18.dp))
+                    },
                 )
             }
         }
 
-        AccessPanelSection(strings["access.source"]) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                AccessTextCard(
-                    label = strings["access.systemApp"],
-                    selected = !draft.isFilterSystemApp,
-                    onClick = { onDraftChange(draft.copy(isFilterSystemApp = !draft.isFilterSystemApp)) },
-                )
-                AccessTextCard(
-                    label = strings["access.noNetworkApp"],
-                    selected = !draft.isFilterNonInternetApp,
-                    onClick = { onDraftChange(draft.copy(isFilterNonInternetApp = !draft.isFilterNonInternetApp)) },
-                )
-            }
+        SectionCard {
+            Text(
+                text = strings["access.source"],
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            SwitchRow(
+                title = strings["access.systemApp"],
+                subtitle = strings["access.systemAppDesc"],
+                checked = !draft.isFilterSystemApp,
+                onCheckedChange = { onDraftChange(draft.copy(isFilterSystemApp = !it)) },
+            )
+            SwitchRow(
+                title = strings["access.noNetworkApp"],
+                subtitle = strings["access.noNetworkAppDesc"],
+                checked = !draft.isFilterNonInternetApp,
+                onCheckedChange = { onDraftChange(draft.copy(isFilterNonInternetApp = !it)) },
+            )
         }
-    }
-}
-
-@Composable
-private fun AccessPanelSection(title: String, content: @Composable () -> Unit) {
-    Column(modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        )
-        content()
-    }
-}
-
-@Composable
-private fun AccessInfoCard(
-    icon: ImageVector,
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val shape = RoundedCornerShape(16.dp)
-    val background = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
-    val contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
-    val borderColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-    Column(
-        modifier = Modifier
-            .width(132.dp)
-            .clip(shape)
-            .background(background)
-            .border(BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor), shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
-    ) {
-        Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(24.dp))
-        Spacer(Modifier.height(10.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = contentColor,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun AccessTextCard(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val shape = RoundedCornerShape(16.dp)
-    val background = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
-    val contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
-    val borderColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-    Box(
-        modifier = Modifier
-            .clip(shape)
-            .background(background)
-            .border(BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor), shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = contentColor,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1,
-        )
     }
 }
 
