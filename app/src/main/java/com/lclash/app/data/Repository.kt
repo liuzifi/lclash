@@ -77,7 +77,7 @@ class AppRepository(private val app: Application) {
                 }
                 fixActiveSelectionSync()
                 reloadAllSync()
-                geo.ensure(autoDownload = false)
+                geo.prepareBundled()
             } catch (error: Throwable) {
                 GlobalState.log("Repository initialization failed: $error")
                 postMessage("初始化数据失败: ${error.message}")
@@ -878,7 +878,7 @@ class AppRepository(private val app: Application) {
 
     companion object {
         const val BACKUP_FORMAT = "lclash-backup-v1"
-        const val DEFAULT_PROFILE_LABEL = "默认直连"
+        const val DEFAULT_PROFILE_LABEL = "默认配置"
         val DEFAULT_CONFIG = """
             mixed-port: 7890
             allow-lan: false

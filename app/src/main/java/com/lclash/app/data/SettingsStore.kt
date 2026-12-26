@@ -58,7 +58,7 @@ data class AppSettings(
     val lightModeDelayMinutes: Int = 5,
     val excludeFromVpn: Boolean = false,
     val mixedPort: Int = 7890,
-    val outboundMode: String = "",
+    val outboundMode: String = "rule",
     val dashboardCards: List<String> = listOf("profile", "speed", "mode", "network", "traffic", "lan"),
     val proxyStyle: String = "tab",
     val proxySort: String = "default",
@@ -87,8 +87,13 @@ data class AppSettings(
     val autoUpdate: Boolean = false,
     val webdavProfiles: List<WebDavProfile> = emptyList(),
     val selectedWebDavProfileId: String = "",
-    val geoAutoDownload: Boolean = true,
-    val geoBaseUrl: String = "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/",
+    val geoMmdbUrl: String = GeoDefaults.MMDB_URL,
+    val geoAsnUrl: String = GeoDefaults.ASN_URL,
+    val geoGeoipUrl: String = GeoDefaults.GEOIP_URL,
+    val geoGeositeUrl: String = GeoDefaults.GEOSITE_URL,
+    val geoAutoUpdate: Boolean = false,
+    val geoAutoUpdateInterval: Int = 24,
+    val geodataLoader: String = "memconservative",
     // Core config overrides (FlClash general / DNS settings).
     val logLevel: String = "info",
     val unifiedDelay: Boolean = false,
@@ -209,8 +214,13 @@ class SettingsStore(context: Context) {
             }
         })
         put("selectedWebDavProfileId", s.selectedWebDavProfileId)
-        put("geoAutoDownload", s.geoAutoDownload)
-        put("geoBaseUrl", s.geoBaseUrl)
+        put("geoMmdbUrl", s.geoMmdbUrl)
+        put("geoAsnUrl", s.geoAsnUrl)
+        put("geoGeoipUrl", s.geoGeoipUrl)
+        put("geoGeositeUrl", s.geoGeositeUrl)
+        put("geoAutoUpdate", s.geoAutoUpdate)
+        put("geoAutoUpdateInterval", s.geoAutoUpdateInterval)
+        put("geodataLoader", s.geodataLoader)
     }
 
     fun decode(json: JSONObject): AppSettings {
@@ -277,7 +287,8 @@ class SettingsStore(context: Context) {
                 .coerceIn(1, 60),
             excludeFromVpn = json.optBoolean("excludeFromVpn", defaults.excludeFromVpn),
             mixedPort = json.optInt("mixedPort", defaults.mixedPort).coerceIn(1, 65535),
-            outboundMode = json.optString("outboundMode", "").takeIf { it in listOf("rule", "global", "direct") }.orEmpty(),
+            outboundMode = json.optString("outboundMode", defaults.outboundMode)
+                .takeIf { it in listOf("rule", "global", "direct") } ?: defaults.outboundMode,
             dashboardCards = json.optJSONArray("dashboardCards")?.toStringList()?.distinct()
                 ?.filter { it in defaults.dashboardCards || it in listOf("memory", "quick", "vpn", "add", "wideMode", "favorites") }
                 ?.takeUnless { !json.has("proxyStyle") && it == listOf("profile", "speed", "mode", "traffic", "memory", "quick") }
@@ -329,9 +340,27 @@ class SettingsStore(context: Context) {
             autoUpdate = json.optBoolean("autoUpdate", defaults.autoUpdate),
             webdavProfiles = webDavProfiles,
             selectedWebDavProfileId = selectedWebDavId,
-            geoAutoDownload = json.optBoolean("geoAutoDownload", defaults.geoAutoDownload),
-            geoBaseUrl = json.optString("geoBaseUrl", defaults.geoBaseUrl),
+            geoMmdbUrl = legacyGeoUrl(json, "geoMmdbUrl", "geoip.metadb", defaults.geoMmdbUrl),
+            geoAsnUrl = legacyGeoUrl(json, "geoAsnUrl", "GeoLite2-ASN.mmdb", defaults.geoAsnUrl),
+            geoGeoipUrl = legacyGeoUrl(json, "geoGeoipUrl", "geoip.dat", defaults.geoGeoipUrl),
+            geoGeositeUrl = legacyGeoUrl(json, "geoGeositeUrl", "geosite.dat", defaults.geoGeositeUrl),
+            geoAutoUpdate = json.optBoolean(
+                "geoAutoUpdate",
+                json.optBoolean("geoAutoDownload", defaults.geoAutoUpdate),
+            ),
+            geoAutoUpdateInterval = json.optInt("geoAutoUpdateInterval", defaults.geoAutoUpdateInterval)
+                .takeIf { it > 0 } ?: defaults.geoAutoUpdateInterval,
+            geodataLoader = json.optString("geodataLoader", defaults.geodataLoader)
+                .takeIf { it == "standard" || it == "memconservative" } ?: defaults.geodataLoader,
         )
+    }
+
+    /** Migrates the pre-FlClash single `geoBaseUrl` setting into per-resource URLs. */
+    private fun legacyGeoUrl(json: JSONObject, key: String, remoteName: String, default: String): String {
+        val stored = json.optString(key).trim()
+        if (stored.isNotEmpty()) return stored
+        val legacyBase = json.optString("geoBaseUrl").trim().trimEnd('/')
+        return if (legacyBase.isEmpty()) default else "$legacyBase/$remoteName"
     }
 
     private fun JSONArray.toStringList(): List<String> = buildList {

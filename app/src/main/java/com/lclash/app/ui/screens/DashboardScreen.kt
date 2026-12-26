@@ -155,25 +155,25 @@ fun DashboardScreen(
                                             SpeedChart(history)
                                         }
                                         "mode", "wideMode" -> {
-                                            val modes = listOf("", "rule", "global", "direct")
+                                            val modes = listOf("rule", "global", "direct")
+                                            val selected = settings.outboundMode.takeIf { it in modes } ?: "rule"
                                             fun switch(mode: String) {
-                                                if (settings.outboundMode == mode || changing || busy) return
+                                                if (selected == mode || changing || busy) return
                                                 changing = true
                                                 scope.launch {
-                                                    val old = settings.outboundMode
+                                                    val old = selected
                                                     try {
                                                         repository.updateSettings { it.copy(outboundMode = mode) }
                                                         if (!controller.reloadConfig()) repository.updateSettings { it.copy(outboundMode = old) }
                                                     } finally { changing = false }
                                                 }
                                             }
-                                            val selected = settings.outboundMode
                                             if (id == "wideMode") Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                for (mode in modes) FilterChip(selected == mode, { switch(mode) }, { Text(strings[if (mode.isEmpty()) "common.default" else "dash.$mode"]) }, enabled = !changing && !busy)
+                                                for (mode in modes) FilterChip(selected == mode, { switch(mode) }, { Text(strings["dash.$mode"]) }, enabled = !changing && !busy)
                                             } else for (mode in modes) {
                                                 Row(Modifier.fillMaxWidth().clickable(enabled = !changing && !busy) { switch(mode) }.heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
                                                     RadioButton(selected == mode, null)
-                                                    Text(strings[if (mode.isEmpty()) "common.default" else "dash.$mode"], Modifier.padding(start = 8.dp))
+                                                    Text(strings["dash.$mode"], Modifier.padding(start = 8.dp))
                                                 }
                                             }
                                         }

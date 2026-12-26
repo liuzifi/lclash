@@ -19,8 +19,12 @@ object CoreEvents {
     private val _logs = MutableStateFlow<List<String>>(emptyList())
     val logs = _logs.asStateFlow()
 
-    private val _messages = MutableSharedFlow<JSONObject>(extraBufferCapacity = 64)
+    private val _messages = MutableSharedFlow<JSONObject>(extraBufferCapacity = 128)
     val messages = _messages.asSharedFlow()
+
+    /** Parsed `geoUpdate` payloads: {type, updating, skipped?, error?}. */
+    private val _geoUpdates = MutableSharedFlow<JSONObject>(extraBufferCapacity = 24)
+    val geoUpdates = _geoUpdates.asSharedFlow()
 
     /** Called from the JNI callback thread; must never throw. */
     fun onRaw(raw: String?) {
@@ -56,6 +60,7 @@ object CoreEvents {
                 }
                 if (line.isNotBlank()) addLog(line)
             }
+            "geoUpdate" -> message.optJSONObject("data")?.let { _geoUpdates.tryEmit(it) }
         }
         _messages.tryEmit(message)
     }

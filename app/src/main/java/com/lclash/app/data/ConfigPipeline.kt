@@ -60,17 +60,28 @@ object ConfigPipeline {
         config["socks-port"] = 0
         config["redir-port"] = 0
         config["tproxy-port"] = 0
-        if (settings.outboundMode.isNotBlank()) {
-            config["mode"] = settings.outboundMode
-        } else if (config["mode"] !is String || (config["mode"] as String).isBlank()) {
-            config["mode"] = "rule"
-        }
+        // Outbound mode is always owned by app settings (default: rule); a
+        // profile-provided `mode` (e.g. direct) must never override the UI choice.
+        config["mode"] = settings.outboundMode.takeIf { it in OUTBOUND_MODES } ?: "rule"
         val logLevel = settings.logLevel.lowercase()
         config["log-level"] = if (logLevel in LOG_LEVELS) logLevel else "info"
         config["unified-delay"] = settings.unifiedDelay
         config["tcp-concurrent"] = settings.tcpConcurrent
         config["keep-alive-interval"] = settings.keepAliveInterval.coerceIn(0, 3600)
         config["global-ua"] = settings.effectiveUserAgent()
+
+        // GEO resources: FlClash applies these through RawConfig fields
+        // (geox-url / geodata-loader / geo-auto-update / geo-update-interval).
+        val geoUrls = settings.geoUrls()
+        config["geox-url"] = linkedMapOf(
+            "mmdb" to geoUrls.getValue(GeoResource.MMDB),
+            "asn" to geoUrls.getValue(GeoResource.ASN),
+            "geoip" to geoUrls.getValue(GeoResource.GEOIP),
+            "geosite" to geoUrls.getValue(GeoResource.GEOSITE),
+        )
+        config["geodata-loader"] = if (settings.geodataLoader == "standard") "standard" else "memconservative"
+        config["geo-auto-update"] = settings.geoAutoUpdate
+        config["geo-update-interval"] = settings.geoAutoUpdateInterval.coerceAtLeast(1)
 
         // The app talks to the core via JNI. Never leave a profile-provided
         // controller exposed on a public interface.
@@ -149,6 +160,7 @@ object ConfigPipeline {
 
     private val LOG_LEVELS = setOf("debug", "info", "warning", "error", "silent")
     private val DNS_MODES = setOf("fake-ip", "redir-host")
+    private val OUTBOUND_MODES = setOf("rule", "global", "direct")
 
     private fun parseHosts(text: String): Map<String, List<String>> {
         if (text.isBlank()) return emptyMap()

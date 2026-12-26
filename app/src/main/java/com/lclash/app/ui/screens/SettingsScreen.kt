@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,13 +20,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -38,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,15 +52,27 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lclash.app.AppGraph
 import com.lclash.app.BuildConfig
 import com.lclash.app.data.AppSettings
+import com.lclash.app.data.GEO_MIRROR_PRESETS
+import com.lclash.app.data.GeoFileInfo
+import com.lclash.app.data.GeoMirrorPreset
+import com.lclash.app.data.GeoResource
+import com.lclash.app.data.GeoUpdateEvent
 import com.lclash.app.data.WebDavProfile
 import com.lclash.app.data.UserAgentPresets
+import com.lclash.app.data.detectGeoMirrorPreset
 import com.lclash.app.data.effectiveUserAgent
+import com.lclash.app.data.geoUrl
+import com.lclash.app.data.geoUrls
+import com.lclash.app.data.withGeoUrl
+import com.lclash.app.data.withGeoUrls
 import com.lclash.app.ui.LocalStrings
+import com.lclash.app.ui.Strings
 import com.lclash.app.ui.components.ClickRow
 import com.lclash.app.ui.components.LabeledValue
 import com.lclash.app.ui.components.ScreenHeader
 import com.lclash.app.ui.components.SectionCard
 import com.lclash.app.ui.components.SwitchRow
+import com.lclash.app.ui.components.formatBytes
 import com.lclash.service.AccessControlMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -138,6 +153,11 @@ fun SettingsScreen(
     val controller = AppGraph.controller
     val settings by repository.settings.collectAsStateWithLifecycle()
     val geoStatus by repository.geo.status.collectAsStateWithLifecycle()
+    val geoPreset = detectGeoMirrorPreset(settings.geoUrls())
+
+    LaunchedEffect(page) {
+        if (page == "settings.geo") repository.geo.refresh()
+    }
 
     var editingPort by remember { mutableStateOf(false) }
     var editingTestUrl by remember { mutableStateOf(false) }
@@ -152,6 +172,9 @@ fun SettingsScreen(
     var webdavBusy by remember { mutableStateOf(false) }
     var editingWebDav by remember { mutableStateOf<WebDavProfile?>(null) }
     var addingWebDav by remember { mutableStateOf(false) }
+    var editingGeoMirror by remember { mutableStateOf(false) }
+    var editingGeoInterval by remember { mutableStateOf(false) }
+    var editingGeoUrl by remember { mutableStateOf<GeoResource?>(null) }
 
     fun update(transform: (AppSettings) -> AppSettings) {
         repository.updateSettings(transform)
@@ -484,67 +507,90 @@ fun SettingsScreen(
                 )
             }
 
-            // ----------------------------------------------------- GEO
-            if (page == "settings.geo") SectionCard {
-                SwitchRow(
-                    title = strings["settings.geoAuto"],
-                    checked = settings.geoAutoDownload,
-                    onCheckedChange = { value -> update { it.copy(geoAutoDownload = value) } },
-                )
-                PersistedTextField(
-                    label = strings["settings.geoBaseUrl"],
-                    value = settings.geoBaseUrl,
-                    onValueChange = { value -> update { it.copy(geoBaseUrl = value.trim()) } },
-                )
-                val readyLabel = if (geoStatus.ready) strings["common.ready"] else strings["common.notReady"]
-                Text(
-                    text = strings.format("settings.geoReady", readyLabel) + "  ·  " +
-                        strings.format("settings.geoOptionalStatus", geoStatus.optional.size, 2),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(
-                        modifier = Modifier.weight(1f),
-                        enabled = !geoStatus.busy,
-                        onClick = {
-                            scope.launch {
-                                repository.geo.ensure(autoDownload = false)
-                                repository.postMessage(strings["settings.geoPrepared"])
+            // ----------------------------------------------------- GEO / resources
+            if (page == "settings.geo") {
+                val geoLocked = geoStatus.busy
+                SectionCard(title = strings["geo.options"]) {
+                    SwitchRow(
+                        title = strings["geo.autoUpdate"],
+                        checked = settings.geoAutoUpdate,
+                        onCheckedChange = { value ->
+                            update { it.copy(geoAutoUpdate = value) }
+                            reloadCore()
+                        },
+                    )
+                    ClickRow(
+                        title = strings["geo.mirrorPreset"],
+                        subtitle = strings["geo.mirrorPresetDesc"],
+                        leading = { Icon(Icons.Rounded.Public, contentDescription = null) },
+                        trailing = {
+                            Text(
+                                text = geoPreset?.name ?: strings["geo.custom"],
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        },
+                        onClick = { editingGeoMirror = true },
+                    )
+                    ClickRow(
+                        title = strings["geo.autoUpdateInterval"],
+                        trailing = {
+                            Text(
+                                text = strings.format("geo.hoursCount", settings.geoAutoUpdateInterval),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        },
+                        onClick = { editingGeoInterval = true },
+                    )
+                    SwitchRow(
+                        title = strings["geo.geodataLoader"],
+                        subtitle = strings["geo.geodataLoaderDesc"],
+                        checked = settings.geodataLoader == "memconservative",
+                        onCheckedChange = { value ->
+                            update { it.copy(geodataLoader = if (value) "memconservative" else "standard") }
+                            reloadCore()
+                        },
+                    )
+                }
+                SectionCard(title = strings["geo.resources"]) {
+                    ClickRow(
+                        title = strings["geo.updateAll"],
+                        leading = {
+                            if (geoStatus.updatingAll) {
+                                CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Rounded.Sync, contentDescription = null)
                             }
                         },
-                    ) { Text(strings["settings.geoUpdate"]) }
-                    OutlinedButton(
-                        modifier = Modifier.weight(1f),
-                        enabled = !geoStatus.busy,
+                        enabled = !geoLocked,
                         onClick = {
                             scope.launch {
-                                repository.geo.ensure(autoDownload = true, force = true)
-                                repository.postMessage(strings["settings.geoDone"])
+                                repository.geo.updateAll { event ->
+                                    repository.postMessage(geoEventMessage(strings, event))
+                                }
                                 controller.reloadConfig()
                             }
                         },
-                    ) { Text(strings["settings.geoOptional"]) }
-                }
-                if (geoStatus.busy) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = strings["settings.geoBusy"],
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    for (resource in GeoResource.entries) {
+                        GeoResourceItem(
+                            resource = resource,
+                            url = settings.geoUrl(resource),
+                            file = geoStatus.files[resource] ?: GeoFileInfo(),
+                            updating = resource in geoStatus.updating,
+                            enabled = !geoLocked,
+                            onEdit = { editingGeoUrl = resource },
+                            onSync = {
+                                scope.launch {
+                                    val event = repository.geo.update(resource)
+                                    repository.postMessage(geoEventMessage(strings, event))
+                                }
+                            },
+                            strings = strings,
                         )
                     }
                 }
-                Text(
-                    text = strings["settings.geoHint"],
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
 
             // ----------------------------------------------------- backup
@@ -873,6 +919,43 @@ fun SettingsScreen(
             },
         )
     }
+
+    if (editingGeoMirror) {
+        GeoMirrorPresetDialog(
+            current = geoPreset,
+            onDismiss = { editingGeoMirror = false },
+            onSelect = { selected ->
+                editingGeoMirror = false
+                update { it.withGeoUrls(selected.urls) }
+                reloadCore()
+            },
+        )
+    }
+
+    if (editingGeoInterval) {
+        GeoIntervalDialog(
+            initial = settings.geoAutoUpdateInterval,
+            onDismiss = { editingGeoInterval = false },
+            onConfirm = { value ->
+                editingGeoInterval = false
+                update { it.copy(geoAutoUpdateInterval = value) }
+                reloadCore()
+            },
+        )
+    }
+
+    editingGeoUrl?.let { resource ->
+        GeoUrlDialog(
+            resource = resource,
+            initial = settings.geoUrl(resource),
+            onDismiss = { editingGeoUrl = null },
+            onConfirm = { url ->
+                editingGeoUrl = null
+                update { it.withGeoUrl(resource, url) }
+                reloadCore()
+            },
+        )
+    }
 }
 
 @Composable
@@ -1126,4 +1209,263 @@ private fun TextInputDialog(
             TextButton(onClick = onDismiss) { Text(strings["common.cancel"]) }
         },
     )
+}
+
+@Composable
+private fun GeoResourceItem(
+    resource: GeoResource,
+    url: String,
+    file: GeoFileInfo,
+    updating: Boolean,
+    enabled: Boolean,
+    onEdit: () -> Unit,
+    onSync: () -> Unit,
+    strings: Strings,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+    ) {
+        Text(
+            text = resource.coreType,
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = geoFileDescription(file, strings),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = url,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            AssistChip(
+                onClick = onEdit,
+                enabled = enabled,
+                label = { Text(strings["common.edit"]) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = null,
+                        modifier = Modifier.size(AssistChipDefaults.IconSize),
+                    )
+                },
+            )
+            if (updating) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = strings["geo.sync"],
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                AssistChip(
+                    onClick = onSync,
+                    enabled = enabled,
+                    label = { Text(strings["geo.sync"]) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Sync,
+                            contentDescription = null,
+                            modifier = Modifier.size(AssistChipDefaults.IconSize),
+                        )
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GeoMirrorPresetDialog(
+    current: GeoMirrorPreset?,
+    onDismiss: () -> Unit,
+    onSelect: (GeoMirrorPreset) -> Unit,
+) {
+    val strings = LocalStrings.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings["geo.mirrorPreset"]) },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                GEO_MIRROR_PRESETS.forEach { preset ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelect(preset) }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = current?.id == preset.id,
+                            onClick = { onSelect(preset) },
+                        )
+                        Text(
+                            text = preset.name,
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.padding(start = 8.dp),
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onDismiss() }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(
+                        selected = current == null,
+                        onClick = { onDismiss() },
+                    )
+                    Text(
+                        text = strings["geo.custom"],
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(strings["common.close"]) }
+        },
+    )
+}
+
+@Composable
+private fun GeoIntervalDialog(
+    initial: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit,
+) {
+    val strings = LocalStrings.current
+    var value by remember { mutableStateOf(initial.toString()) }
+    val label = strings["geo.autoUpdateInterval"]
+    val error: String? = when {
+        value.isBlank() -> strings.format("geo.emptyTip", label)
+        value.toIntOrNull() == null -> strings.format("geo.numberTip", label)
+        (value.toIntOrNull() ?: 0) <= 0 -> strings["geo.autoUpdateIntervalTip"]
+        else -> null
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(label) },
+        text = {
+            OutlinedTextField(
+                value = value,
+                onValueChange = { input -> value = input.filter { it.isDigit() }.take(6) },
+                label = { Text(label) },
+                suffix = { Text(strings["geo.hours"]) },
+                singleLine = true,
+                isError = error != null,
+                supportingText = { if (error != null) Text(error) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            TextButton(
+                enabled = error == null,
+                onClick = { error?.let { return@TextButton }; onConfirm(value.toInt()) },
+            ) { Text(strings["common.save"]) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(strings["common.cancel"]) }
+        },
+    )
+}
+
+@Composable
+private fun GeoUrlDialog(
+    resource: GeoResource,
+    initial: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    val strings = LocalStrings.current
+    var value by remember(resource, initial) { mutableStateOf(initial) }
+    val label = strings.format("geo.editUrl", resource.coreType)
+    val trimmed = value.trim()
+    val error: String? = when {
+        trimmed.isEmpty() -> strings.format("geo.emptyTip", label)
+        !isValidGeoUrl(trimmed) -> strings.format("geo.urlTip", label)
+        else -> null
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(label) },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = { value = it.take(2048) },
+                    label = { Text(strings["common.url"]) },
+                    singleLine = true,
+                    isError = error != null,
+                    supportingText = { if (error != null) Text(error) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                TextButton(
+                    onClick = { value = resource.defaultUrl },
+                    modifier = Modifier.align(Alignment.End),
+                ) { Text(strings["geo.reset"]) }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = error == null,
+                onClick = { error?.let { return@TextButton }; onConfirm(trimmed) },
+            ) { Text(strings["common.save"]) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(strings["common.cancel"]) }
+        },
+    )
+}
+
+private fun isValidGeoUrl(value: String): Boolean {
+    val uri = runCatching { android.net.Uri.parse(value) }.getOrNull() ?: return false
+    val scheme = uri.scheme?.lowercase()
+    return (scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()
+}
+
+private fun geoEventMessage(strings: Strings, event: GeoUpdateEvent): String {
+    val name = event.resource.coreType
+    return when {
+        event.error != null -> strings.format("geo.updateFailed", name, event.error)
+        event.skipped -> strings.format("geo.skipped", name)
+        else -> strings.format("geo.updated", name)
+    }
+}
+
+private fun geoFileDescription(file: GeoFileInfo, strings: Strings): String {
+    if (!file.exists) return strings["geo.notDownloaded"]
+    return "${formatBytes(file.size)}  ·  ${geoRelativeTime(file.lastModified, strings)}"
+}
+
+private fun geoRelativeTime(timestamp: Long?, strings: Strings): String {
+    if (timestamp == null || timestamp <= 0L) return strings["common.unknown"]
+    val diff = (System.currentTimeMillis() - timestamp).coerceAtLeast(0L)
+    val minutes = diff / 60_000L
+    if (minutes < 1L) return strings["geo.justNow"]
+    val hours = minutes / 60L
+    if (hours < 1L) return strings.format("geo.minutesAgo", minutes)
+    val days = hours / 24L
+    if (days < 1L) return strings.format("geo.hoursAgo", hours)
+    if (days < 30L) return strings.format("geo.daysAgo", days)
+    if (days < 365L) return strings.format("geo.monthsAgo", days / 30L)
+    return strings.format("geo.yearsAgo", days / 365L)
 }
