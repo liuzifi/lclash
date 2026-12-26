@@ -79,8 +79,9 @@ android {
     }
 
     androidResources {
-        // Bundle only the two essential GEO databases; ASN.mmdb and GEOIP.metadb are
-        // downloaded on demand by GeoResourceManager (saves ~20 MB per APK).
+        // Bundle all four GEO databases like FlClash. On first launch the core
+        // (geodata-mode=false) needs GEOIP.metadb when parsing GEOIP rules; without
+        // it mihomo downloads the file synchronously and blocks config loading.
         noCompress += listOf("dat", "mmdb", "metadb")
     }
 }

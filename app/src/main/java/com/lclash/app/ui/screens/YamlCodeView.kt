@@ -4,7 +4,15 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
-import android.text.*
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.InputType
+import android.text.Layout
+import android.text.Spannable
+import android.text.Spanned
+import android.text.TextUtils
+import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.inputmethod.EditorInfo
@@ -19,15 +27,31 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
     private val pen = Paint(Paint.ANTI_ALIAS_FLAG)
     private val unit = resources.displayMetrics.density
     private val tokens = Regex("""#[^\n]*|"[^"\n]*"|'[^'\n]*'|(?<![\w.-])[\w.-]+(?=:(?:\s|$))|\b(?:true|false|null|\d+)\b""", RegexOption.MULTILINE)
+    private val handler = Handler(Looper.getMainLooper())
     private var colors: EditorColors? = null
     private var hits: List<IntRange> = emptyList()
     private var current = -1
-    private var styledStart = -1
-    private var styledEnd = -1
     private val spans = mutableListOf<ForegroundColorSpan>()
+    // Spans are only applied around the viewport (with overscan), so scrolling
+    // inside that window does not touch the text buffer or trigger relayouts.
+    private var styledGeneration = -1
+    private var styledFirstLine = -1
+    private var styledLastLine = -1
+    private var styledWidth = -1
+    private var documentGeneration = 0
+    private var rehighlightPending = false
     private var internalChange = false
     private var wrap = false
     private var totalLines = 1
+    private var lineNumberDigits = 1
+    private var newlineOffsets = IntArray(0)
+
+    private val rehighlightTask = Runnable {
+        if (rehighlightPending) {
+            rehighlightPending = false
+            invalidate()
+        }
+    }
 
     init {
         isSaveEnabled = false
@@ -42,7 +66,7 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
         setPadding((52 * unit).toInt(), (6 * unit).toInt(), (8 * unit).toInt(), (8 * unit).toInt())
         isVerticalScrollBarEnabled = true
         setText(initial)
-        totalLines = 1 + initial.count { it == '\n' }
+        rebuildLineIndex(initial)
         if (!editable) {
             keyListener = null
             setTextIsSelectable(true)
@@ -52,6 +76,7 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
                 override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) {
                     newline = if (!internalChange && count == 1 && s[start] == '\n') start else -1
+                    updateLineIndex(s, start, before, count)
                 }
                 override fun afterTextChanged(s: Editable) {
                     if (internalChange) return
@@ -62,9 +87,9 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
                             try { s.insert(newline + 1, indent) } finally { internalChange = false }
                         }
                     }
-                    styledStart = -1
                     hits = emptyList()
-                    totalLines = 1 + s.count { it == '\n' }
+                    current = -1
+                    markDocumentChanged()
                     changed(s.toString())
                 }
             })
@@ -82,6 +107,7 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
             hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
         }
         scrollTo(0, scrollY)
+        invalidateHighlight()
         requestLayout()
         invalidate()
     }
@@ -90,7 +116,8 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
         if (palette != colors) {
             colors = palette
             setTextColor(palette.ink)
-            styledStart = -1
+            invalidateHighlight()
+            invalidate()
         }
         if (matches !== hits || current != selected) {
             hits = matches
@@ -121,28 +148,135 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
             endBatchEdit()
             internalChange = false
         }
-        styledStart = -1
+        rebuildLineIndex(editableText)
         hits = emptyList()
-        totalLines = 1 + value.count { it == '\n' }
+        current = -1
+        documentGeneration++
+        rehighlightPending = false
+        handler.removeCallbacks(rehighlightTask)
+        invalidateHighlight()
+        invalidate()
         changed(editableText.toString())
     }
 
-    private fun highlight(from: Int, to: Int, c: EditorColors) {
-        if (from == styledStart && to == styledEnd) return
-        styledStart = from
-        styledEnd = to
-        val doc = editableText ?: return
-        spans.forEach { doc.removeSpan(it) }
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (rehighlightPending) {
+            handler.removeCallbacks(rehighlightTask)
+            handler.postDelayed(rehighlightTask, HIGHLIGHT_DEBOUNCE_MS)
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        handler.removeCallbacks(rehighlightTask)
+        super.onDetachedFromWindow()
+    }
+
+    private fun invalidateHighlight() {
+        styledGeneration = -1
+        styledFirstLine = -1
+        styledLastLine = -1
+        styledWidth = -1
+    }
+
+    private fun markDocumentChanged() {
+        documentGeneration++
+        rehighlightPending = true
+        handler.removeCallbacks(rehighlightTask)
+        handler.postDelayed(rehighlightTask, HIGHLIGHT_DEBOUNCE_MS)
+        invalidate()
+    }
+
+    private fun setNewlineOffsets(offsets: IntArray) {
+        newlineOffsets = offsets
+        totalLines = offsets.size + 1
+        var n = totalLines
+        var digits = 1
+        while (n >= 10) {
+            digits++
+            n /= 10
+        }
+        lineNumberDigits = digits
+    }
+
+    private fun rebuildLineIndex(s: CharSequence) {
+        var count = 0
+        for (i in 0 until s.length) if (s[i] == '\n') count++
+        val offsets = IntArray(count)
+        if (count > 0) {
+            var at = 0
+            for (i in 0 until s.length) if (s[i] == '\n') offsets[at++] = i
+        }
+        setNewlineOffsets(offsets)
+    }
+
+    /** Incrementally shifts stored newline positions for one text edit. */
+    private fun updateLineIndex(s: CharSequence, start: Int, before: Int, count: Int) {
+        val old = newlineOffsets
+        var low = 0
+        var high = old.size
+        while (low < high) {
+            val mid = (low + high) ushr 1
+            if (old[mid] < start) low = mid + 1 else high = mid
+        }
+        val lo = low
+        val oldEnd = start + before
+        low = lo
+        high = old.size
+        while (low < high) {
+            val mid = (low + high) ushr 1
+            if (old[mid] < oldEnd) low = mid + 1 else high = mid
+        }
+        val hi = low
+        val newEnd = start + count
+        var added = 0
+        for (i in start until newEnd) if (s[i] == '\n') added++
+        val delta = count - before
+        val next = IntArray(old.size - (hi - lo) + added)
+        if (lo > 0) System.arraycopy(old, 0, next, 0, lo)
+        var at = lo
+        for (i in start until newEnd) if (s[i] == '\n') next[at++] = i
+        for (i in hi until old.size) next[at++] = old[i] + delta
+        setNewlineOffsets(next)
+    }
+
+    private fun newlineCountBefore(offset: Int): Int {
+        val offsets = newlineOffsets
+        var low = 0
+        var high = offsets.size
+        while (low < high) {
+            val mid = (low + high) ushr 1
+            if (offsets[mid] < offset) low = mid + 1 else high = mid
+        }
+        return low
+    }
+
+    private fun highlightChunk(l: Layout, first: Int, last: Int, c: EditorColors) {
+        val fromLine = (first - HIGHLIGHT_OVERSCAN_LINES).coerceAtLeast(0)
+        val toLine = (last + HIGHLIGHT_OVERSCAN_LINES).coerceAtMost(l.lineCount - 1)
+        if (styledGeneration == documentGeneration && styledWidth == l.width &&
+            fromLine == styledFirstLine && toLine == styledLastLine) return
+        val doc = text as? Spannable ?: return
+        val from = l.getLineStart(fromLine)
+        val to = l.getLineEnd(toLine).coerceAtMost(length())
+        styledGeneration = documentGeneration
+        styledWidth = l.width
+        styledFirstLine = fromLine
+        styledLastLine = toLine
+        for (span in spans) doc.removeSpan(span)
         spans.clear()
         val slice = TextUtils.substring(doc, from, to)
         for (token in tokens.findAll(slice)) {
+            val start = from + token.range.first
+            val end = from + token.range.last + 1
+            if (start < 0 || end > length()) continue
             val color = when {
                 token.value.startsWith('#') -> c.muted
                 slice.getOrNull(token.range.last + 1) == ':' -> c.key
                 else -> c.value
             }
             val span = ForegroundColorSpan(color)
-            doc.setSpan(span, from + token.range.first, from + token.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            doc.setSpan(span, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             spans.add(span)
         }
     }
@@ -151,11 +285,15 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
         val l = layout ?: return super.onDraw(canvas)
         val c = colors ?: return super.onDraw(canvas)
         val doc = text ?: ""
-        val first = l.getLineForVertical((scrollY - paddingTop).coerceAtLeast(0))
-        val last = l.getLineForVertical(scrollY + height)
+        val first = l.getLineForVertical((scrollY - paddingTop).coerceAtLeast(0)).coerceIn(0, l.lineCount - 1)
+        val last = l.getLineForVertical((scrollY + height).coerceAtLeast(0)).coerceIn(0, l.lineCount - 1)
+        if (!rehighlightPending &&
+            (styledGeneration != documentGeneration || styledWidth != l.width ||
+                first < styledFirstLine || last > styledLastLine)) {
+            highlightChunk(l, first, last, c)
+        }
         val from = l.getLineStart(first)
         val to = l.getLineEnd(last).coerceAtMost(length())
-        highlight(from, to, c)
 
         fun logicalStart(line: Int): Boolean = line == 0 || doc.getOrNull(l.getLineStart(line) - 1) == '\n'
         val selection = selectionStart.coerceIn(0, length())
@@ -169,9 +307,7 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
         for (line in maxOf(first, activeStart)..minOf(last, activeEnd)) {
             canvas.drawRect(scrollX.toFloat(), y(line), (scrollX + width).toFloat(), y(line + 1), pen)
         }
-        var firstNumber = 1
-        val firstStart = l.getLineStart(first)
-        for (i in 0 until firstStart) if (doc[i] == '\n') firstNumber++
+        val firstNumber = newlineCountBefore(l.getLineStart(first)) + 1
         var index = hits.binarySearchBy(from) { it.first }.let { if (it < 0) (-it - 2).coerceAtLeast(0) else it }
         while (index < hits.size) {
             val range = hits[index]
@@ -190,7 +326,7 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
         canvas.drawRect(scrollX.toFloat(), scrollY.toFloat(), scrollX + paddingLeft - 4 * unit, (scrollY + height).toFloat(), pen)
         pen.typeface = Typeface.MONOSPACE
         pen.textAlign = Paint.Align.RIGHT
-        pen.textSize = minOf(textSize * .85f, 63 * unit / totalLines.toString().length)
+        pen.textSize = minOf(textSize * .85f, 63 * unit / lineNumberDigits)
         var number = firstNumber
         for (line in first..last) {
             if (line > first && logicalStart(line)) number++
@@ -198,5 +334,10 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
             pen.color = if (line in activeStart..activeEnd) c.key else c.muted
             canvas.drawText(number.toString(), scrollX + paddingLeft - 9 * unit, (paddingTop + l.getLineBaseline(line)).toFloat(), pen)
         }
+    }
+
+    companion object {
+        private const val HIGHLIGHT_OVERSCAN_LINES = 150
+        private const val HIGHLIGHT_DEBOUNCE_MS = 140L
     }
 }

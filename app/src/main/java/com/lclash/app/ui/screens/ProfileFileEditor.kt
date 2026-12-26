@@ -229,13 +229,16 @@ private fun FileSession(profile: Profile, editing: Boolean, effective: Boolean, 
     var view by remember { mutableStateOf<YamlCodeView?>(null) }
     var hits by remember { mutableStateOf<List<IntRange>>(emptyList()) }
     var current by remember { mutableIntStateOf(-1) }
-    val dirty = original != null && text != original
+    // Track dirtiness explicitly: comparing a large config string on every
+    // recomposition makes typing and toolbar updates stutter on big profiles.
+    var dirty by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         try {
             val base = if (effective) repo.buildEffectiveConfig(profile.id, preview = true)
                 else withContext(Dispatchers.IO) { repo.profileContent(profile.id) }
             if (editing) pending = runCatching { draft.load(base) }.onFailure { draftError = true }.getOrNull()
+            dirty = false
             text = base
             original = base
         } catch (e: Exception) {
@@ -243,7 +246,7 @@ private fun FileSession(profile: Profile, editing: Boolean, effective: Boolean, 
             error = s["profiles.invalid"]
         }
     }
-    LaunchedEffect(text, original, pending, saving) {
+    LaunchedEffect(text, dirty, original, pending, saving) {
         if (!editing || original == null || pending != null || saving) return@LaunchedEffect
         if (dirty) delay(1500)
         try {
@@ -348,6 +351,7 @@ private fun FileSession(profile: Profile, editing: Boolean, effective: Boolean, 
             AndroidView(factory = { ctx ->
                 YamlCodeView(ctx, editing, text) { value ->
                     text = value
+                    dirty = true
                     error = null
                     hits = emptyList()
                     current = -1

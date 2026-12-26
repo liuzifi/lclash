@@ -16,7 +16,10 @@ import com.lclash.core.CoreBridge
 import com.lclash.service.GlobalState
 import com.lclash.service.ServiceConfig
 import com.lclash.service.VpnService
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -63,6 +66,20 @@ class ServiceController(private val app: Application) {
     private var connection: ServiceConnection? = null
 
     /**
+     * Tracks the most recent quickSetup call. Go's applyConfig holds runLock
+     * while parsing the config (including GEO downloads and rule providers), so
+     * when a caller times out we must wait for and/or share that same call
+     * instead of launching a duplicate that simply queues behind the lock.
+     */
+    private class QuickSetupInFlight(val signature: String) {
+        val startedAt = SystemClock.elapsedRealtime()
+        val result = CompletableDeferred<String?>()
+    }
+
+    private val setupLock = Any()
+    private var inFlightSetup: QuickSetupInFlight? = null
+
+    /**
      * Entry point for notification actions, tiles and UI buttons. Requests
      * system VPN consent through MainActivity when it has not been granted
      * yet. Returns true when the request could be handled immediately.
@@ -104,8 +121,14 @@ class ServiceController(private val app: Application) {
     suspend fun warmUpCore() {
         stateMutex.withLock {
             if (_runState.value != RunState.STOPPED) return@withLock
-            runCatching { applyCoreConfig() }
-                .onFailure { _lastError.value = it.message ?: it.javaClass.simpleName }
+            try {
+                applyCoreConfig()
+                _lastError.value = null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _lastError.value = error.message ?: error.javaClass.simpleName
+            }
         }
     }
 
@@ -121,35 +144,85 @@ class ServiceController(private val app: Application) {
 
     /** Re-applies the active profile/rules/scripts without restarting the TUN. */
     suspend fun reloadConfig(): Boolean = stateMutex.withLock {
-            val state = _runState.value
-            if (state == RunState.STOPPING) return@withLock false
-            val result = runCatching { applyCoreConfig() }
-            result.onSuccess { _lastError.value = null }
-                .onFailure {
-                    _lastError.value = it.message ?: it.javaClass.simpleName
-                    AppGraph.repository.postMessage("配置重载失败: ${it.message ?: it.javaClass.simpleName}")
-                }
-            if (result.isSuccess) {
-                runCatching { AppGraph.repository.refreshNotificationParams() }
-                    .onFailure { GlobalState.log("Notification refresh failed: $it") }
+        val state = _runState.value
+        if (state == RunState.STOPPING) return@withLock false
+        val result = try {
+            Result.success(applyCoreConfig())
+        } catch (cancelled: CancellationException) {
+            // The calling screen left the composition while reloading. Never
+            // report that as a config failure or swallow the cancellation.
+            throw cancelled
+        } catch (error: Throwable) {
+            Result.failure(error)
+        }
+        result.onSuccess { _lastError.value = null }
+            .onFailure {
+                _lastError.value = it.message ?: it.javaClass.simpleName
+                AppGraph.repository.postMessage("配置重载失败: ${it.message ?: it.javaClass.simpleName}")
             }
-            result.isSuccess
+        if (result.isSuccess) {
+            runCatching { AppGraph.repository.refreshNotificationParams() }
+                .onFailure { GlobalState.log("Notification refresh failed: $it") }
+        }
+        result.isSuccess
     }
+
     private suspend fun applyCoreConfig() = withContext(Dispatchers.IO) {
-        AppGraph.repository.prepareCoreFiles()
+        val effective = AppGraph.repository.prepareCoreFiles()
         val initParams = JSONObject().apply {
             put("home-dir", app.filesDir.absolutePath)
             put("version", Build.VERSION.SDK_INT)
         }.toString()
         val setupParams = AppGraph.repository.setupParamsJson()
+        val signature = "${effective.length}:${effective.hashCode()}:$initParams:$setupParams"
         val message = withTimeoutOrNull(INIT_TIMEOUT_MS) {
-            suspendCancellableCoroutine<String?> { continuation ->
-                Core.quickSetup(initParams, setupParams) { result ->
-                    if (continuation.isActive) continuation.resume(result)
-                }
-            }
+            quickSetupShared(initParams, setupParams, signature)
         } ?: error("核心初始化超时")
         if (message.isNotEmpty()) error("核心初始化失败：$message")
+    }
+
+    /**
+     * Runs quickSetup, sharing an in-flight call with other waiters when the
+     * effective config is unchanged. After a timeout the Go call keeps running
+     * and holds runLock; the next caller waits for that call (or retries once
+     * it finishes for newer config) instead of stacking another queued setup.
+     */
+    private suspend fun quickSetupShared(initParams: String, setupParams: String, signature: String): String {
+        while (true) {
+            val (active, created) = synchronized(setupLock) {
+                val current = inFlightSetup
+                if (current != null && SystemClock.elapsedRealtime() - current.startedAt < SETUP_STALE_MS) {
+                    current to false
+                } else {
+                    // No callback for this call (or it hung far beyond any
+                    // reasonable parse); abandon it so future callers can retry.
+                    current?.result?.completeExceptionally(IllegalStateException("核心初始化超时"))
+                    QuickSetupInFlight(signature).also { inFlightSetup = it } to true
+                }
+            }
+            if (created) {
+                try {
+                    Core.quickSetup(initParams, setupParams) { result ->
+                        synchronized(setupLock) { if (inFlightSetup === active) inFlightSetup = null }
+                        active.result.complete(result)
+                    }
+                } catch (error: Throwable) {
+                    synchronized(setupLock) { if (inFlightSetup === active) inFlightSetup = null }
+                    active.result.completeExceptionally(error)
+                    throw error
+                }
+                val result = active.result.await()
+                return result ?: throw IllegalStateException("核心初始化失败")
+            }
+            // Another setup is still running in the core. Wait for that exact
+            // call; a timeout here only stops waiting, it does not cancel Go.
+            val result = active.result.await()
+            if (active.signature == signature) {
+                return result ?: throw IllegalStateException("核心初始化失败")
+            }
+            // The config changed while the previous setup was running. Retry
+            // with the latest files once the core lock has been released.
+        }
     }
 
     suspend fun start(): Result<Unit> = stateMutex.withLock {
@@ -174,6 +247,14 @@ class ServiceController(private val app: Application) {
             _runState.value = RunState.STARTED
             GlobalState.log("Lclash VPN started")
             Result.success(Unit)
+        } catch (cancelled: CancellationException) {
+            GlobalState.log("Start cancelled")
+            runCatching { boundService?.stop() }
+            boundService = null
+            withContext(NonCancellable) { releaseConnection() }
+            _startedAt.value = 0L
+            _runState.value = RunState.STOPPED
+            throw cancelled
         } catch (error: Throwable) {
             GlobalState.log("Start failed: ${error.javaClass.simpleName}")
             runCatching { boundService?.stop() }
@@ -202,14 +283,19 @@ class ServiceController(private val app: Application) {
             withContext(Dispatchers.IO) { runCatching { service?.stop() } }
         } finally {
             boundService = null
-            releaseConnection()
+            withContext(NonCancellable) { releaseConnection() }
             _startedAt.value = 0L
             _runState.value = RunState.STOPPED
             GlobalState.log("Lclash VPN stopped")
         }
         // Keep the core's proxy listeners alive so the proxy list stays browsable.
-        runCatching { applyCoreConfig() }
-            .onFailure { GlobalState.log("Core re-warm after stop failed: $it") }
+        try {
+            applyCoreConfig()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            GlobalState.log("Core re-warm after stop failed: $error")
+        }
         Result.success(Unit)
     }
 
@@ -273,7 +359,12 @@ class ServiceController(private val app: Application) {
     }
 
     companion object {
-        private const val INIT_TIMEOUT_MS = 30_000L
+        // First parse of the bundled GEO databases can take a few seconds on
+        // slow devices; keep enough headroom for a cold core setup.
+        private const val INIT_TIMEOUT_MS = 60_000L
+        // A Go quickSetup call that never calls back must not block all later
+        // config reloads forever.
+        private const val SETUP_STALE_MS = 300_000L
         private const val BIND_TIMEOUT_MS = 5_000L
     }
 }

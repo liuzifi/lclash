@@ -51,8 +51,8 @@ enum class GeoResource(
     val defaultUrl: String,
     val bundled: Boolean,
 ) {
-    MMDB("mmdb", "MMDB", "GEOIP.metadb", GeoDefaults.MMDB_URL, false),
-    ASN("asn", "ASN", "ASN.mmdb", GeoDefaults.ASN_URL, false),
+    MMDB("mmdb", "MMDB", "GEOIP.metadb", GeoDefaults.MMDB_URL, true),
+    ASN("asn", "ASN", "ASN.mmdb", GeoDefaults.ASN_URL, true),
     GEOIP("geoip", "GEOIP", "GEOIP.dat", GeoDefaults.GEOIP_URL, true),
     GEOSITE("geosite", "GEOSITE", "GEOSITE.dat", GeoDefaults.GEOSITE_URL, true);
 
@@ -142,10 +142,12 @@ data class GeoStatus(
 
 /**
  * GEO resources:
- *  - GEOIP.dat + GEOSITE.dat are bundled in assets and copied on startup.
- *  - All four resources (MMDB, ASN, GEOIP, GEOSITE) can be downloaded or
- *    refreshed through the core's updateGeoData method, which mirrors FlClash
- *    and uses the geox-url entries written into the effective config.
+ *  - All four resources (GEOIP.metadb, ASN.mmdb, GEOIP.dat, GEOSITE.dat) are
+ *    bundled in assets and copied on startup like FlClash. The core parses
+ *    GEOIP rules through GEOIP.metadb by default (geodata-mode is off), so a
+ *    missing metadb triggers a blocking download during quickSetup.
+ *  - All four resources can also be refreshed through the core's updateGeoData
+ *    method, which uses the geox-url entries written into the effective config.
  */
 class GeoResourceManager(private val app: Application) {
     private val initMutex = Mutex()
@@ -461,10 +463,10 @@ class GeoResourceManager(private val app: Application) {
     }
 
     companion object {
+        const val BUNDLED_METADB = "GEOIP.metadb"
+        const val BUNDLED_ASN = "ASN.mmdb"
         const val BUNDLED_GEOIP = "GEOIP.dat"
         const val BUNDLED_GEOSITE = "GEOSITE.dat"
-        const val OPTIONAL_ASN = "ASN.mmdb"
-        const val OPTIONAL_METADB = "GEOIP.metadb"
         private const val UPDATE_TIMEOUT_MS = 180_000L
     }
 }
