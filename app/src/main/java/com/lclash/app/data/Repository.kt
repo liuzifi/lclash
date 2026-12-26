@@ -610,11 +610,15 @@ class AppRepository(private val app: Application) {
 
     suspend fun importFromDeepLink(rawUrl: String): Result<Profile> {
         val url = rawUrl.trim()
-        return if (url.startsWith("http://") || url.startsWith("https://")) {
-            importProfileFromUrl(url)
-        } else {
-            Result.failure(IllegalArgumentException("不支持的链接"))
+        if (url.startsWith("http://") || url.startsWith("https://")) {
+            return importProfileFromUrl(url)
         }
+        // Custom schemes such as lclash://install-config?url=<subscription>
+        val target = runCatching { Uri.parse(url).getQueryParameter("url")?.trim().orEmpty() }.getOrDefault("")
+        if (target.startsWith("http://") || target.startsWith("https://")) {
+            return importProfileFromUrl(target)
+        }
+        return Result.failure(IllegalArgumentException("不支持的链接"))
     }
 
     suspend fun importFromUri(uri: Uri): Result<ImportSummary> = withContext(Dispatchers.IO) {

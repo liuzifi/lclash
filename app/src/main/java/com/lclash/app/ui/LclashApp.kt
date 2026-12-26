@@ -116,7 +116,6 @@ fun LclashApp(
     }
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    var addingProfile by rememberSaveable { mutableStateOf(false) }
     var subScreen by rememberSaveable { mutableStateOf<String?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -285,12 +284,10 @@ fun LclashApp(
                             onStop = stopVpn,
                             onOpenTab = { selectedTab = it },
                             onOpenConnections = { subScreen = "connections" },
-                            onAddProfile = { addingProfile = true; selectedTab = 2 },
                         )
                         1 -> ProxiesScreen(runState = runState, onOpenProfiles = { selectedTab = 2 }, onProviders = { subScreen = "providers" })
                         2 -> ProfilesScreen(
                             onOpenScripts = { subScreen = "scripts" },
-                            openAdd = addingProfile, onAddOpened = { addingProfile = false },
                         )
                         3 -> ToolsScreen { subScreen = it }
                         else -> Unit

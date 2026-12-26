@@ -26,8 +26,6 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.LaunchedEffect
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -90,8 +88,6 @@ import java.util.Locale
 @Composable
 fun ProfilesScreen(
     onOpenScripts: () -> Unit,
-    openAdd: Boolean,
-    onAddOpened: () -> Unit,
 ) {
     val strings = LocalStrings.current
     val context = LocalContext.current
@@ -107,16 +103,9 @@ fun ProfilesScreen(
     var showAddDialog by remember { mutableStateOf(false) }
     var localEditor by remember { mutableStateOf(false) }
     var addMenu by remember { mutableStateOf(false) }
-    val pager = rememberPagerState { 2 }
-    LaunchedEffect(openAdd) {
-        if (openAdd) { pager.scrollToPage(0); addMenu = true; onAddOpened() }
-    }
-    val nodesMode = pager.currentPage == 1
     var query by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
     var sorting by remember { mutableStateOf(false) }
-    var addNode by remember { mutableStateOf(false) }
-    var targetId by rememberSaveable { mutableStateOf<Long?>(null) }
     var previewProfile by remember { mutableStateOf<Profile?>(null) }
     var fileProfile by remember { mutableStateOf<Profile?>(null) }
     var overwriteProfile by remember { mutableStateOf<Profile?>(null) }
@@ -126,20 +115,16 @@ fun ProfilesScreen(
     val listState = rememberLazyGridState()
     val visible = profiles.filter { it.label.contains(query.trim(), true) }
     var locate by rememberSaveable { mutableStateOf(true) }
-    LaunchedEffect(locate, activeId, profiles.size, query, nodesMode) {
-        if (nodesMode) { searching = false; query = ""; return@LaunchedEffect }
+    LaunchedEffect(locate, activeId, profiles.size, query) {
         val index = profiles.indexOfFirst { it.id == activeId }
         if (locate && query.isEmpty() && index >= 0) {
             listState.animateScrollToItem(index)
             locate = false
         }
     }
-    BackHandler(searching || nodesMode) {
-        if (searching) { searching = false; query = "" } else scope.launch { pager.animateScrollToPage(0) }
+    BackHandler(searching) {
+        if (searching) { searching = false; query = "" }
     }
-    val localProfiles = profiles.filter { !it.isRemote }
-    val nodeTarget = localProfiles.firstOrNull { it.id == targetId }
-        ?: localProfiles.firstOrNull { it.id == activeId } ?: localProfiles.firstOrNull()
     var editingProfile by remember { mutableStateOf<Profile?>(null) }
     var deletingProfile by remember { mutableStateOf<Profile?>(null) }
     var scriptProfile by remember { mutableStateOf<Profile?>(null) }
@@ -248,37 +233,27 @@ fun ProfilesScreen(
     Box(Modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxSize()) {
         ScreenHeader(
-            title = strings[if (nodesMode) "profiles.nodes" else "profiles.title"],
+            title = strings["profiles.title"],
             actions = {
-                if (!nodesMode) {
-                    IconButton(onClick = { searching = !searching; query = "" }) {
-                        Icon(Icons.Rounded.Search, strings["profiles.search"])
-                    }
-                    IconButton(onClick = {
-                        query = ""
-                        searching = false
-                        locate = true
-                    }) { Icon(Icons.Rounded.MyLocation, strings["profiles.locate"]) }
+                IconButton(onClick = { searching = !searching; query = "" }) {
+                    Icon(Icons.Rounded.Search, strings["profiles.search"])
                 }
-                IconButton(onClick = { scope.launch { pager.animateScrollToPage(if (nodesMode) 0 else 1) } }) {
-                    Icon(if (nodesMode) Icons.Rounded.Description else Icons.Rounded.Hive,
-                        strings[if (nodesMode) "profiles.title" else "profiles.showNodes"])
+                IconButton(onClick = {
+                    query = ""
+                    searching = false
+                    locate = true
+                }) { Icon(Icons.Rounded.MyLocation, strings["profiles.locate"]) }
+                IconButton(onClick = ::updateAll, enabled = !updatingAll && updatingId == null) {
+                    if (updatingAll) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.Rounded.Sync, strings["profiles.updateAll"])
                 }
-                if (nodesMode) {
-                    IconButton(onClick = { addNode = true }) { Icon(Icons.Rounded.Add, strings["profiles.addNode"]) }
-                } else {
-                    IconButton(onClick = ::updateAll, enabled = !updatingAll && updatingId == null) {
-                        if (updatingAll) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                        else Icon(Icons.Rounded.Sync, strings["profiles.updateAll"])
-                    }
-                    IconButton(onClick = { sorting = true }) {
-                        Icon(Icons.Rounded.Sort, strings["profiles.sort"])
-                    }
+                IconButton(onClick = { sorting = true }) {
+                    Icon(Icons.Rounded.Sort, strings["profiles.sort"])
                 }
             },
         )
 
-        if (searching && !nodesMode) {
+        if (searching) {
             OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 singleLine = true, shape = MaterialTheme.shapes.extraLarge,
                 placeholder = { Text(strings["profiles.search"]) },
@@ -290,7 +265,7 @@ fun ProfilesScreen(
                 Text(strings["profiles.add"], Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge)
                 val options = listOf("profiles.scanQr" to Icons.Rounded.QrCodeScanner, "profiles.fromFile" to Icons.Rounded.Folder,
                     "profiles.fromClipboard" to Icons.Rounded.ContentPaste, "profiles.addUrl" to Icons.Rounded.Link,
-                    "profiles.addLocal" to Icons.Rounded.Code, "profiles.addNode" to Icons.Rounded.Hive)
+                    "profiles.addLocal" to Icons.Rounded.Code)
                 options.forEachIndexed { i, (label, icon) ->
                     val colors = MaterialTheme.colorScheme
                     ListItem(headlineContent = { Text(strings[label]) }, leadingContent = {
@@ -302,7 +277,6 @@ fun ProfilesScreen(
                         when (label) {
                             "profiles.scanQr" -> qrLauncher.launch(arrayOf("image/*"))
                             "profiles.fromFile" -> fileLauncher.launch(arrayOf("*/*"))
-                            "profiles.addNode" -> scope.launch { pager.animateScrollToPage(1); addNode = true }
                             "profiles.addUrl", "profiles.addLocal" -> { localEditor = label == "profiles.addLocal"; showAddDialog = true }
                             else -> {
                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -319,25 +293,11 @@ fun ProfilesScreen(
             }
         }
 
-        HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
-        if (page == 1) {
-            ProfileNodesBody(
-                profile = nodeTarget, addNode = addNode,
-                onAddConsumed = { addNode = false },
-                onCreateLocalProfile = {
-                    scope.launch {
-                        val yaml = "proxies: []\nproxy-groups:\n  - {name: Lclash Nodes, type: select, proxies: [DIRECT]}\nrules:\n  - MATCH,Lclash Nodes\n"
-                        repository.importProfileFromText(strings["profiles.nodes"], yaml)
-                            .onSuccess { targetId = it.id; addNode = true }
-                            .onFailure { repository.postMessage(strings["profiles.invalid"]) }
-                    }
-                },
-                onSaved = { if (nodeTarget?.id == activeId) reloadCoreIfNeeded() },
-            )
-        } else if (visible.isEmpty()) {
+        if (visible.isEmpty()) {
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .weight(1f)
+                    .fillMaxWidth()
                     .padding(32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
@@ -348,7 +308,7 @@ fun ProfilesScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        } else BoxWithConstraints(Modifier.fillMaxSize()) {
+        } else BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed((maxWidth.value / 240f).toInt().coerceAtLeast(1)),
                 state = listState,
@@ -415,12 +375,11 @@ fun ProfilesScreen(
             }
         }
     }
-    }
     ExtendedFloatingActionButton(
-        onClick = { if (nodesMode) addNode = true else addMenu = true },
+        onClick = { addMenu = true },
         modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
         icon = { Icon(Icons.Rounded.Add, null) },
-        text = { Text(strings[if (nodesMode) "profiles.addNode" else "profiles.add"]) },
+        text = { Text(strings["profiles.add"]) },
     )
     }
 

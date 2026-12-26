@@ -59,7 +59,7 @@ data class AppSettings(
     val excludeFromVpn: Boolean = false,
     val mixedPort: Int = 7890,
     val outboundMode: String = "rule",
-    val dashboardCards: List<String> = listOf("profile", "speed", "mode", "network", "traffic", "lan"),
+    val dashboardCards: List<String> = listOf("profile", "add", "speed", "mode", "network", "traffic", "lan"),
     val proxyStyle: String = "tab",
     val proxySort: String = "default",
     val proxyLayout: String = "standard",
@@ -79,6 +79,9 @@ data class AppSettings(
     val accessControlMode: String = AccessControlMode.ACCEPT_SELECTED.wireValue,
     val acceptList: List<String> = emptyList(),
     val rejectList: List<String> = emptyList(),
+    val accessControlSort: String = "none",
+    val accessControlFilterSystem: Boolean = true,
+    val accessControlFilterNonInternet: Boolean = true,
     val testUrl: String = "http://www.gstatic.com/generate_204",
     val selectedMap: Map<String, String> = emptyMap(),
     val onlyStatisticsProxy: Boolean = false,
@@ -156,6 +159,7 @@ class SettingsStore(context: Context) {
         put("mixedPort", s.mixedPort)
         put("outboundMode", s.outboundMode)
         put("dashboardCards", JSONArray(s.dashboardCards))
+        put("dashboardCardsVersion", 2)
         put("proxyStyle", s.proxyStyle)
         put("proxySort", s.proxySort)
         put("proxyLayout", s.proxyLayout)
@@ -175,6 +179,9 @@ class SettingsStore(context: Context) {
         put("accessControlMode", s.accessControlMode)
         put("acceptList", JSONArray(s.acceptList))
         put("rejectList", JSONArray(s.rejectList))
+        put("accessControlSort", s.accessControlSort)
+        put("accessControlFilterSystem", s.accessControlFilterSystem)
+        put("accessControlFilterNonInternet", s.accessControlFilterNonInternet)
         put("testUrl", s.testUrl)
         put("selectedMap", JSONObject(s.selectedMap))
         put("onlyStatisticsProxy", s.onlyStatisticsProxy)
@@ -289,10 +296,18 @@ class SettingsStore(context: Context) {
             mixedPort = json.optInt("mixedPort", defaults.mixedPort).coerceIn(1, 65535),
             outboundMode = json.optString("outboundMode", defaults.outboundMode)
                 .takeIf { it in listOf("rule", "global", "direct") } ?: defaults.outboundMode,
-            dashboardCards = json.optJSONArray("dashboardCards")?.toStringList()?.distinct()
-                ?.filter { it in defaults.dashboardCards || it in listOf("memory", "quick", "vpn", "add", "wideMode", "favorites") }
-                ?.takeUnless { !json.has("proxyStyle") && it == listOf("profile", "speed", "mode", "traffic", "memory", "quick") }
-                ?.ifEmpty { defaults.dashboardCards } ?: defaults.dashboardCards,
+            dashboardCards = run {
+                val allowed = defaults.dashboardCards + listOf("memory", "quick", "vpn", "wideMode", "favorites")
+                val stored = json.optJSONArray("dashboardCards")?.toStringList()
+                    ?: return@run defaults.dashboardCards
+                val list = stored.distinct().filter { it in allowed }.toMutableList()
+                // v2: introduce the dashboard "add node" card right after the active profile card.
+                if (json.optInt("dashboardCardsVersion", 1) < 2) {
+                    if ("add" !in list) list.add(1.coerceAtMost(list.size), "add")
+                    if (list.isEmpty()) list.addAll(defaults.dashboardCards)
+                }
+                list.ifEmpty { defaults.dashboardCards }
+            },
             proxyStyle = json.optString("proxyStyle", defaults.proxyStyle),
             proxySort = json.optString("proxySort", defaults.proxySort),
             proxyLayout = json.optString("proxyLayout", defaults.proxyLayout),
@@ -312,6 +327,10 @@ class SettingsStore(context: Context) {
             accessControlMode = json.optString("accessControlMode", defaults.accessControlMode),
             acceptList = json.optJSONArray("acceptList")?.toStringList() ?: defaults.acceptList,
             rejectList = json.optJSONArray("rejectList")?.toStringList() ?: defaults.rejectList,
+            accessControlSort = json.optString("accessControlSort", defaults.accessControlSort)
+                .takeIf { it == "none" || it == "name" || it == "time" } ?: defaults.accessControlSort,
+            accessControlFilterSystem = json.optBoolean("accessControlFilterSystem", defaults.accessControlFilterSystem),
+            accessControlFilterNonInternet = json.optBoolean("accessControlFilterNonInternet", defaults.accessControlFilterNonInternet),
             testUrl = json.optString("testUrl", defaults.testUrl),
             selectedMap = parseStringMap(json.optJSONObject("selectedMap")),
             onlyStatisticsProxy = json.optBoolean("onlyStatisticsProxy", defaults.onlyStatisticsProxy),

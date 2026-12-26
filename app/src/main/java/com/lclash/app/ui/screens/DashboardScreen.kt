@@ -1,9 +1,12 @@
 package com.lclash.app.ui.screens
 
+import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 
 import android.os.SystemClock
 import androidx.compose.foundation.Canvas
@@ -32,6 +35,8 @@ import com.lclash.app.data.AppSettings
 import com.lclash.app.service.RunState
 import com.lclash.app.ui.LocalStrings
 import com.lclash.app.ui.components.*
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import com.lclash.core.CoreBridge
 import com.lclash.service.models.Traffic
 import com.lclash.service.models.requestCoreTraffic
@@ -45,7 +50,6 @@ fun DashboardScreen(
     onStop: () -> Unit,
     onOpenTab: (Int) -> Unit,
     onOpenConnections: () -> Unit,
-    onAddProfile: () -> Unit,
 ) {
     val strings = LocalStrings.current
     val context = LocalContext.current
@@ -59,18 +63,57 @@ fun DashboardScreen(
     val started = runState == RunState.STARTED
     val busy = runState == RunState.STARTING || runState == RunState.STOPPING
     val scope = rememberCoroutineScope()
-    val importFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
-            repository.importFromUri(uri)
-                .onSuccess { result ->
-                    repository.postMessage(result.message.ifBlank { strings["msg.imported"] })
-                    controller.reloadConfig()
-                }
+
+    fun importText(raw: String, fallbackLabel: String) {
+        val text = raw.trim()
+        if (text.isBlank()) {
+            repository.postMessage(strings["profiles.contentRequired"])
+            return
+        }
+        val scheme = text.substringBefore("://").lowercase()
+        val isDeepLink = "://" in text && scheme in setOf("lclash", "clash", "clashmeta", "flclash")
+        val link = if (isDeepLink) android.net.Uri.parse(text).getQueryParameter("url").orEmpty().trim() else text
+        if (isDeepLink && link.isBlank()) {
+            repository.postMessage(strings.format("profiles.importFailed", "URL"))
+            return
+        }
+        scope.launch {
+            val result = when {
+                link.startsWith("http://") || link.startsWith("https://") -> repository.importProfileFromUrl(link)
+                isDeepLink -> Result.failure<com.lclash.app.data.Profile>(IllegalArgumentException("不支持的链接"))
+                else -> repository.importProfileFromText(fallbackLabel, link)
+            }
+            result.onSuccess { controller.reloadConfig() }
                 .onFailure { repository.postMessage(strings.format("profiles.importFailed", it.message ?: "error")) }
         }
     }
+
+    fun scanOptions(): ScanOptions = ScanOptions().apply {
+        setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+        setPrompt(strings["dash.scanQr"])
+        setBeepEnabled(false)
+        setOrientationLocked(false)
+    }
+
+    val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val contents = result.contents?.trim().orEmpty()
+        if (contents.isNotEmpty()) importText(contents, strings["dash.scanQr"])
+    }
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) scanLauncher.launch(scanOptions())
+        else repository.postMessage(strings["dash.cameraDenied"])
+    }
+    fun launchScan() {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            scanLauncher.launch(scanOptions())
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
     var changing by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
+    var showUrlDialog by remember { mutableStateOf(false) }
     var history by remember(runState) { mutableStateOf(emptyList<Traffic>()) }
     var total by remember(runState) { mutableStateOf(Traffic()) }
     var memory by remember(runState) { mutableLongStateOf(0L) }
@@ -94,9 +137,10 @@ fun DashboardScreen(
             delay(1000)
         }
     }
+    val ipRefreshKey = listOf<Any?>(runState, settings.activeProfileId, settings.outboundMode, settings.selectedMap)
     val titles = mapOf("profile" to strings["dash.currentProfile"], "speed" to strings["dash.speed"],
         "network" to strings["dash.network"], "lan" to strings["dash.lan"], "vpn" to "VPN",
-        "add" to strings["profiles.add"], "wideMode" to strings["dash.wideMode"], "favorites" to strings["dash.favorites"],
+        "add" to strings["dash.addNode"], "wideMode" to strings["dash.wideMode"], "favorites" to strings["dash.favorites"],
         "mode" to strings["dash.mode"], "traffic" to strings["dash.total"], "memory" to strings["dash.memory"], "quick" to strings["dash.quick"])
     Box(Modifier.fillMaxSize()) {
         Column {
@@ -177,28 +221,21 @@ fun DashboardScreen(
                                                 }
                                             }
                                         }
-                                        "network", "lan" -> NetworkTile(id == "lan", runState)
+                                        "network" -> NetworkTile(local = false, refreshKey = ipRefreshKey)
+                                        "lan" -> NetworkTile(local = true, refreshKey = ipRefreshKey)
                                         "vpn" -> {
                                             Text(strings["dash.state.${runState.name.lowercase()}"])
                                             Switch(started, { if (it) onStart() else onStop() }, enabled = !busy)
                                         }
                                         "add" -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            DashboardImportAction(Icons.Rounded.FolderOpen, strings["profiles.fromFile"], Modifier.weight(1f)) { importFile.launch(arrayOf("*/*")) }
-                                            DashboardImportAction(Icons.Rounded.ContentPaste, strings["profiles.fromClipboard"], Modifier.weight(1f)) {
+                                            DashboardImportAction(Icons.Rounded.QrCodeScanner, strings["dash.scanQr"], Modifier.weight(1f)) { launchScan() }
+                                            DashboardImportAction(Icons.Rounded.ContentPaste, strings["dash.clipboard"], Modifier.weight(1f)) {
                                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                                 val text = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty().trim()
                                                 if (text.isBlank()) repository.postMessage(strings["profiles.contentRequired"])
-                                                else scope.launch {
-                                                    val result = when {
-                                                        text.startsWith("http://") || text.startsWith("https://") -> repository.importProfileFromUrl(text)
-                                                        text.substringBefore("://").lowercase() in setOf("lclash", "clash", "clashmeta", "flclash") -> repository.importFromDeepLink(text)
-                                                        else -> repository.importProfileFromText("剪贴板导入", text)
-                                                    }
-                                                    result.onSuccess { controller.reloadConfig() }
-                                                        .onFailure { repository.postMessage(strings.format("profiles.importFailed", it.message ?: "error")) }
-                                                }
+                                                else importText(text, strings["dash.clipboard"])
                                             }
-                                            DashboardImportAction(Icons.Rounded.Link, strings["profiles.addUrl"], Modifier.weight(1f), onAddProfile)
+                                            DashboardImportAction(Icons.Rounded.Link, strings["dash.subscriptionUrl"], Modifier.weight(1f)) { showUrlDialog = true }
                                         }
                                         "favorites" -> FavoriteNodes(settings, runState) { onOpenTab(1) }
                                         "traffic" -> {
@@ -255,42 +292,174 @@ fun DashboardScreen(
             repository.updateSettings { it.copy(dashboardCards = cards) }; editing = false
         }) { Text(strings["common.save"]) } }, dismissButton = { TextButton(onClick = { editing = false }) { Text(strings["common.cancel"]) } })
     }
+    if (showUrlDialog) {
+        DashboardUrlDialog(
+            onDismiss = { showUrlDialog = false },
+            onImported = {
+                showUrlDialog = false
+                scope.launch { controller.reloadConfig() }
+            },
+        )
+    }
 }
 
 @Composable
-private fun NetworkTile(local: Boolean, state: RunState) {
+private fun NetworkTile(local: Boolean, refreshKey: Any?) {
     val strings = LocalStrings.current
-    var request by remember(state) { mutableIntStateOf(0) }
-    var loading by remember(state) { mutableStateOf(false) }
-    var value by remember(state) { mutableStateOf("") }
-    LaunchedEffect(request, state) {
-        if (!local && request == 0) return@LaunchedEffect
+    var request by remember { mutableIntStateOf(0) }
+    var loading by remember { mutableStateOf(false) }
+    var value by remember { mutableStateOf("") }
+    var meta by remember { mutableStateOf("") }
+
+    // Re-detect public/local IP whenever the VPN connects, switches profile,
+    // switches proxy node (selectedMap) or changes outbound mode.
+    LaunchedEffect(refreshKey) {
+        if (!local) delay(600)
+        request++
+    }
+
+    LaunchedEffect(request) {
+        if (request == 0) return@LaunchedEffect
         loading = true
-        value = withContext(Dispatchers.IO) {
-            runCatching {
-                if (local) {
+        if (local) {
+            value = withContext(Dispatchers.IO) {
+                runCatching {
                     java.net.NetworkInterface.getNetworkInterfaces().toList()
                         .filter { it.isUp && !it.isLoopback && !it.isPointToPoint && !it.name.startsWith("tun") }
                         .flatMap { it.inetAddresses.toList() }.filterIsInstance<java.net.Inet4Address>()
-                        .mapNotNull { it.hostAddress }.distinct().joinToString("\n").ifEmpty { "—" }
-                } else {
-                    val start = SystemClock.elapsedRealtime()
+                        .mapNotNull { it.hostAddress }.distinct().joinToString("\n")
+                }.getOrDefault("")
+            }
+            meta = ""
+        } else {
+            val started = SystemClock.elapsedRealtime()
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
                     val response = HttpClient.request("GET", "https://ipwho.is/", connectTimeoutMs = 5000, readTimeoutMs = 5000)
                     check(response.code in 200..299)
                     val info = JSONObject(String(response.body, Charsets.UTF_8))
                     val address = info.getString("ip")
-                    val country = info.getString("country_code")
-                    "$address\n$country · ${SystemClock.elapsedRealtime() - start} ms"
-                }
-            }.getOrElse { strings["dash.offline"] }
+                    val country = info.optString("country_code").uppercase()
+                    val elapsed = SystemClock.elapsedRealtime() - started
+                    val flag = if (country.length == 2 && country.all { it in 'A'..'Z' }) {
+                        String(Character.toChars(0x1F1E6 + (country[0] - 'A'))) +
+                            String(Character.toChars(0x1F1E6 + (country[1] - 'A')))
+                    } else ""
+                    Triple(address, flag, if (country.isBlank()) "$elapsed ms" else "$country · $elapsed ms")
+                }.getOrNull()
+            }
+            if (result != null) {
+                value = result.first
+                meta = listOf(result.second, result.third).filter { it.isNotBlank() }.joinToString(" ")
+            } else {
+                value = strings["dash.offline"]
+                meta = "ipwho.is"
+            }
         }
         loading = false
     }
-    Text(value.ifEmpty { strings["dash.check"] }, Modifier.clickable(enabled = !loading) { request++ }, style = MaterialTheme.typography.bodyMedium)
-    if (!local) Text("ipwho.is", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    IconButton(enabled = !loading, onClick = { request++ }) {
-        if (loading) CircularProgressIndicator(Modifier.size(18.dp)) else Icon(Icons.Rounded.Refresh, strings["common.refresh"])
+
+    val display = when {
+        value.isNotBlank() -> value
+        loading -> "—"
+        else -> if (local) strings["dash.noNetwork"] else strings["dash.check"]
     }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = display,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clickable(enabled = !loading) { request++ },
+            )
+            if (meta.isNotBlank()) {
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (loading) {
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.width(6.dp))
+        } else {
+            IconButton(onClick = { request++ }, modifier = Modifier.size(30.dp)) {
+                Icon(Icons.Rounded.Refresh, strings["common.refresh"], Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun DashboardUrlDialog(
+    onDismiss: () -> Unit,
+    onImported: () -> Unit,
+) {
+    val strings = LocalStrings.current
+    val repository = AppGraph.repository
+    val scope = rememberCoroutineScope()
+    var url by remember { mutableStateOf("") }
+    var importing by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf("") }
+
+    fun submit() {
+        if (importing) return
+        if (url.isBlank()) {
+            repository.postMessage(strings["profiles.urlRequired"])
+            return
+        }
+        importing = true
+        errorMessage = ""
+        scope.launch {
+            val result = repository.importProfileFromUrl(url.trim())
+            importing = false
+            result.onSuccess { onImported() }
+                .onFailure { errorMessage = it.message ?: strings["profiles.invalid"] }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!importing) onDismiss() },
+        icon = { Icon(Icons.Rounded.Link, null) },
+        title = { Text(strings["profiles.addUrl"]) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (errorMessage.isNotBlank()) {
+                    Text(errorMessage, color = MaterialTheme.colorScheme.error)
+                }
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it; errorMessage = "" },
+                    enabled = !importing,
+                    label = { Text(strings["profiles.url"]) },
+                    placeholder = { Text(strings["profiles.urlHint"]) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = ::submit, enabled = !importing) {
+                if (importing) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(strings["profiles.importing"])
+                } else {
+                    Text(strings["profiles.import"])
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !importing) { Text(strings["common.cancel"]) }
+        },
+    )
 }
 
 @Composable
@@ -347,7 +516,7 @@ private fun DashboardImportAction(icon: ImageVector, label: String, modifier: Mo
 @Composable
 private fun DashboardTile(title: String, icon: ImageVector, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
     Card(modifier, shape = MaterialTheme.shapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(icon, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
                 Text(title, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
