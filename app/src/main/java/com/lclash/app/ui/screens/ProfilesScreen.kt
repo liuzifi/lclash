@@ -36,6 +36,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -64,6 +65,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -75,6 +77,8 @@ import com.lclash.app.AppGraph
 import com.lclash.app.data.Profile
 import com.lclash.app.data.ScriptItem
 import com.lclash.app.ui.LocalStrings
+import com.lclash.app.ui.components.AppCard
+import com.lclash.app.ui.components.AppModalBottomSheet
 import com.lclash.app.ui.components.ScreenHeader
 import com.lclash.app.ui.components.formatBytes
 import com.lclash.app.ui.components.formatDateTime
@@ -260,7 +264,7 @@ fun ProfilesScreen(
                 trailingIcon = { IconButton(onClick = { query = ""; searching = false }) { Icon(Icons.Rounded.Close, strings["common.close"]) } })
         }
 
-        if (addMenu) ModalBottomSheet(onDismissRequest = { addMenu = false }) {
+        if (addMenu) AppModalBottomSheet(onDismissRequest = { addMenu = false }) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
                 Text(strings["profiles.add"], Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge)
                 val options = listOf("profiles.scanQr" to Icons.Rounded.QrCodeScanner, "profiles.fromFile" to Icons.Rounded.Folder,
@@ -495,31 +499,42 @@ private fun ProfileCard(
     var menu by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
 
-    ElevatedCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(enabled = !isActive, onClick = onActivate),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = if (isActive) MaterialTheme.colorScheme.primaryContainer
-            else MaterialTheme.colorScheme.surfaceContainerLow,
-        ),
+    AppCard(
+        onClick = if (isActive) null else onActivate,
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        borderColor = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+        borderWidth = if (isActive) 1.5.dp else 1.dp,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = profile.label,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (isActive) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                    ) {
+                        Text(
+                            text = strings["profiles.active"],
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                }
                 if (isUpdating) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 else Box {
                     IconButton(
@@ -581,7 +596,8 @@ private fun ProfileCard(
                 ) {
                     LinearProgressIndicator(
                         progress = { (info.used.toFloat() / info.total).coerceIn(0f, 1f) },
-                        modifier = Modifier.weight(1f).height(4.dp),
+                        modifier = Modifier.weight(1f).height(6.dp).clip(CircleShape),
+                        color = MaterialTheme.colorScheme.primary,
                         trackColor = MaterialTheme.colorScheme.surfaceVariant,
                     )
                     Text(

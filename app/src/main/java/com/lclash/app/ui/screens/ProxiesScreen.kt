@@ -1,6 +1,7 @@
 package com.lclash.app.ui.screens
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
@@ -71,7 +72,10 @@ import com.lclash.app.data.ProxyNodeUi
 import com.lclash.app.service.RunState
 import com.lclash.app.ui.LocalStrings
 import com.lclash.app.ui.Strings
+import com.lclash.app.ui.components.AppCard
+import com.lclash.app.ui.components.AppModalBottomSheet
 import com.lclash.app.ui.components.ScreenHeader
+import com.lclash.app.ui.components.delayColor
 import com.lclash.core.CoreBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -163,7 +167,7 @@ fun ProxiesScreen(
         if (showGlobalGroup) groups else groups.filterNot { it.name == "GLOBAL" }
     }
 
-    if (showSettings) ModalBottomSheet(onDismissRequest = { showSettings = false },
+    if (showSettings) AppModalBottomSheet(onDismissRequest = { showSettings = false },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp)) {
             @Composable fun options(title: String, selected: String, values: List<String>, change: (String) -> Unit) {
@@ -213,7 +217,14 @@ fun ProxiesScreen(
 
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (search) OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            singleLine = true, placeholder = { Text(strings["common.search"]) }, shape = MaterialTheme.shapes.extraLarge)
+            singleLine = true, shape = MaterialTheme.shapes.extraLarge, placeholder = { Text(strings["common.search"]) },
+            leadingIcon = { Icon(Icons.Rounded.Search, null) },
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+            ))
         val visible = remember(availableGroups, query, sort, delays) {
             availableGroups.map { group ->
                 val nodes = group.options.filter { it.name.contains(query.trim(), true) || it.type.contains(query.trim(), true) }
@@ -270,17 +281,33 @@ fun ProxiesScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (g in rows) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
-                            Row(Modifier.fillMaxWidth().clickable(enabled = !tabbed && query.isBlank()) {
-                                active = g.name; expanded[g.name] = !open(g)
-                            }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                if (!tabbed && settings.proxyIcons != "none") Icon(groupIcon(g), g.name, Modifier.padding(end = 8.dp))
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (g.name == active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                        else Color.Transparent,
+                                    )
+                                    .clickable(enabled = !tabbed && query.isBlank()) {
+                                        active = g.name; expanded[g.name] = !open(g)
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (!tabbed && settings.proxyIcons != "none") Icon(groupIcon(g), g.name, Modifier.padding(end = 8.dp).size(20.dp), tint = MaterialTheme.colorScheme.primary)
                                 Column(Modifier.weight(1f)) {
                                     if ((!tabbed && settings.proxyIcons != "icon") || (tabbed && settings.proxyIcons == "icon")) Text(g.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${g.type} (${g.options.size}) · ${g.now}", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        text = "${g.type} (${g.options.size}) · ${g.now}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
                                 if (!tabbed) {
                                     IconButton(enabled = testing[g.name] != true, onClick = { testGroup(g) }) { Icon(Icons.Rounded.Speed, strings["proxies.testGroup"]) }
-                                    Icon(if (open(g)) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
+                                    Icon(if (open(g)) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
@@ -337,56 +364,67 @@ private fun groupIcon(group: ProxyGroupUi) = when (group.type.lowercase()) {
     else -> if (group.name == "GLOBAL") Icons.Rounded.Public else Icons.Rounded.Hub
 }
 
-private const val DelayGoodThresholdMs = 600
-private val DelayGoodColor = Color(0xFF4CAF50)
-private val DelayWarningColor = Color(0xFFC57F0A)
-
-@Composable
-private fun proxyDelayColor(ms: Int?): Color {
-    val colors = MaterialTheme.colorScheme
-    return when {
-        ms == null -> colors.onSurfaceVariant
-        ms <= 0 -> colors.error
-        ms < DelayGoodThresholdMs -> DelayGoodColor
-        else -> DelayWarningColor
-    }
-}
+private val ProxyStarColor = Color(0xFFF59E0B)
 
 @Composable
 private fun ProxyTile(node: ProxyNodeUi, selected: Boolean, ms: Int?, size: String, select: () -> Unit, test: () -> Unit, favorite: Boolean, onFavorite: () -> Unit) {
     val s = LocalStrings.current
     val colors = MaterialTheme.colorScheme
     val delayLabel = when { ms == null -> s["proxies.delay"]; ms <= 0 -> s["proxies.timeout"]; else -> "$ms ms" }
-    val delayColor = proxyDelayColor(ms)
-    Card(onClick = select, shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = if (selected) colors.primaryContainer else colors.surfaceContainer)) {
+    val delayTint = delayColor(ms)
+    AppCard(
+        onClick = select,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        containerColor = if (selected) colors.primaryContainer else colors.surfaceContainerLow,
+        borderColor = if (selected) colors.primary else colors.outlineVariant.copy(alpha = 0.65f),
+        borderWidth = if (selected) 1.5.dp else 1.dp,
+    ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = if (size == "expand") 4.dp else 1.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = if (size == "expand") 5.dp else 2.dp),
             verticalArrangement = Arrangement.Center,
         ) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 26.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (selected) Icon(Icons.Rounded.Check, s["proxies.selected"], Modifier.size(15.dp))
-                Text(node.name, Modifier.weight(1f).padding(start = if (selected) 2.dp else 0.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.fillMaxWidth().heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (selected) Icon(Icons.Rounded.Check, s["proxies.selected"], Modifier.size(15.dp), tint = colors.primary)
+                Text(
+                    text = node.name,
+                    modifier = Modifier.weight(1f).padding(start = if (selected) 3.dp else 0.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (selected) colors.onPrimaryContainer else colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 if (!node.isGroup) Box(
-                    modifier = Modifier.size(26.dp).clip(CircleShape).clickable(onClick = onFavorite),
+                    modifier = Modifier.size(28.dp).clip(CircleShape).clickable(onClick = onFavorite),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(if (favorite) Icons.Rounded.Star else Icons.Rounded.StarBorder, s["proxies.favorite"], Modifier.size(17.dp), tint = if (favorite) colors.primary else colors.onSurfaceVariant)
+                    Icon(
+                        imageVector = if (favorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                        contentDescription = s["proxies.favorite"],
+                        modifier = Modifier.size(17.dp),
+                        tint = if (favorite) ProxyStarColor else colors.onSurfaceVariant,
+                    )
                 }
                 if (size == "min") Box(
-                    modifier = Modifier.heightIn(min = 26.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = test).padding(horizontal = 4.dp),
+                    modifier = Modifier.heightIn(min = 28.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = test).padding(horizontal = 4.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (ms == null) Icon(Icons.Rounded.Speed, s["proxies.delay"], Modifier.size(16.dp), tint = delayColor)
-                    else Text(delayLabel, style = MaterialTheme.typography.labelSmall, color = delayColor, maxLines = 1)
+                    if (ms == null) Icon(Icons.Rounded.Speed, s["proxies.delay"], Modifier.size(16.dp), tint = delayTint)
+                    else Text(delayLabel, style = MaterialTheme.typography.labelSmall, color = delayTint, maxLines = 1)
                 }
             }
-            if (size != "min") Row(Modifier.fillMaxWidth().heightIn(min = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (size != "min") Row(Modifier.fillMaxWidth().heightIn(min = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (size == "expand") Text(node.type, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                 else Spacer(Modifier.weight(1f))
                 Text(
                     text = delayLabel,
-                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = test).padding(horizontal = 3.dp, vertical = 1.dp),
-                    color = delayColor,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(delayTint.copy(alpha = 0.10f))
+                        .clickable(onClick = test)
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                    color = delayTint,
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
                 )
@@ -406,13 +444,7 @@ internal fun ProxyGroupCard(
     val strings = LocalStrings.current
     var expanded by remember(group.name) { mutableStateOf(true) }
 
-    ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        ),
-    ) {
+    AppCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
@@ -504,7 +536,7 @@ internal fun ProxyGroupCard(
                         }
                         if (delayValue != null) {
                             val text = if (delayValue < 0) strings["proxies.timeout"] else "$delayValue ms"
-                            val color = proxyDelayColor(delayValue)
+                            val color = delayColor(delayValue)
                             Text(
                                 text = text,
                                 style = MaterialTheme.typography.labelMedium,

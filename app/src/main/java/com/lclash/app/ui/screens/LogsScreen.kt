@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lclash.app.CoreEvents
 import com.lclash.app.ui.LocalStrings
+import com.lclash.app.ui.components.AppCard
 import com.lclash.app.ui.components.ScreenHeader
 
 @Composable
@@ -87,12 +88,9 @@ fun LogsScreen(onBack: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 itemsIndexed(logs, key = { index, _ -> index }) { _, line ->
-                    ElevatedCard(
+                    AppCard(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.elevatedCardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        ),
+                        shape = MaterialTheme.shapes.small,
                     ) {
                         Text(
                             text = line,

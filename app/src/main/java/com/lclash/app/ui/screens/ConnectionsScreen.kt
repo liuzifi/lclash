@@ -48,6 +48,7 @@ import com.lclash.app.AppGraph
 import com.lclash.app.data.ConnectionUi
 import com.lclash.app.service.RunState
 import com.lclash.app.ui.LocalStrings
+import com.lclash.app.ui.components.AppCard
 import com.lclash.app.ui.components.ScreenHeader
 import com.lclash.app.ui.components.SectionCard
 import com.lclash.app.ui.components.formatBytes
@@ -265,13 +266,7 @@ private fun ConnectionCard(
     val strings = LocalStrings.current
     val durationMillis = if (connection.startMillis > 0L) (now - connection.startMillis).coerceAtLeast(0L) else 0L
 
-    ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        ),
-    ) {
+    AppCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()

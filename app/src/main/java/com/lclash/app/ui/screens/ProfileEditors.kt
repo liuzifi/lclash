@@ -1,6 +1,5 @@
 package com.lclash.app.ui.screens
 
-import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.view.WindowManager
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -23,15 +22,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import com.lclash.app.AppGraph
 import com.lclash.app.data.Profile
 import com.lclash.app.data.RuleItem
 import com.lclash.app.data.ScriptItem
 import com.lclash.app.ui.LocalStrings
 import com.lclash.app.ui.components.ScreenHeader
+import com.lclash.app.ui.components.findDialogWindow
+import com.lclash.app.ui.components.styleEdgeToEdgeWindow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -42,7 +40,7 @@ internal fun ProfilePage(title: String, back: () -> Unit, actions: @Composable R
         onDismissRequest = back,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        val dialogWindow = LocalView.current.findDialogWindow()
         val lightSystemBars = MaterialTheme.colorScheme.background.luminance() > 0.5f
         SideEffect {
             dialogWindow?.let { window ->
@@ -57,28 +55,7 @@ internal fun ProfilePage(title: String, back: () -> Unit, actions: @Composable R
                     WindowManager.LayoutParams.MATCH_PARENT,
                     WindowManager.LayoutParams.MATCH_PARENT,
                 )
-                window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
-                @Suppress("DEPRECATION")
-                window.clearFlags(
-                    WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or
-                        WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION,
-                )
-                window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
-                WindowCompat.setDecorFitsSystemWindows(window, false)
-                @Suppress("DEPRECATION")
-                window.statusBarColor = android.graphics.Color.TRANSPARENT
-                @Suppress("DEPRECATION")
-                window.navigationBarColor = android.graphics.Color.TRANSPARENT
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    @Suppress("DEPRECATION")
-                    window.isStatusBarContrastEnforced = false
-                    @Suppress("DEPRECATION")
-                    window.isNavigationBarContrastEnforced = false
-                }
-                WindowInsetsControllerCompat(window, window.decorView).apply {
-                    isAppearanceLightStatusBars = lightSystemBars
-                    isAppearanceLightNavigationBars = lightSystemBars
-                }
+                styleEdgeToEdgeWindow(window, lightStatusBars = lightSystemBars)
             }
         }
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {

@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -201,12 +202,17 @@ fun DashboardScreen(
                                     else -> Icons.Rounded.Tune
                                 }
                                 val tab = when (id) { "profile" -> 2; else -> null }
-                                val clickModifier = when {
-                                    tab != null -> Modifier.clickable { onOpenTab(tab) }
-                                    id == "traffic" || id == "speed" -> Modifier.clickable { onOpenConnections() }
-                                    else -> Modifier
+                                val onTileClick: (() -> Unit)? = when {
+                                    tab != null -> { { onOpenTab(tab) } }
+                                    id == "traffic" || id == "speed" -> { { onOpenConnections() } }
+                                    else -> null
                                 }
-                                DashboardTile(titles.getValue(id), icon, Modifier.weight(span.toFloat()).fillMaxHeight().then(clickModifier)) {
+                                DashboardTile(
+                                    title = titles.getValue(id),
+                                    icon = icon,
+                                    modifier = Modifier.weight(span.toFloat()).fillMaxHeight(),
+                                    onClick = onTileClick,
+                                ) {
                                     when (id) {
                                         "profile" -> {
                                             Text(active?.label ?: strings["dash.noProfile"], style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -291,8 +297,20 @@ fun DashboardScreen(
                 }
             }
         }
-        FloatingActionButton(onClick = { if (!busy) { if (started) onStop() else onStart() } },
-            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
+        FloatingActionButton(
+            onClick = { if (!busy) { if (started) onStop() else onStart() } },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+            containerColor = when {
+                busy -> MaterialTheme.colorScheme.surfaceContainerHigh
+                started -> MaterialTheme.colorScheme.tertiaryContainer
+                else -> MaterialTheme.colorScheme.primaryContainer
+            },
+            contentColor = when {
+                busy -> MaterialTheme.colorScheme.onSurfaceVariant
+                started -> MaterialTheme.colorScheme.onTertiaryContainer
+                else -> MaterialTheme.colorScheme.onPrimaryContainer
+            },
+        ) {
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (busy) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                 else Icon(if (started) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, strings[if (started) "dash.stop" else "dash.start"])
@@ -709,37 +727,40 @@ private fun FavoriteNodesTile(
         repository.updateSettings { it.copy(favoriteNodes = it.favoriteNodes - "${group.name}::${node.name}") }
     }
 
-    Card(
-        modifier,
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-    ) {
+    AppCard(modifier = modifier) {
         Column(
-            Modifier.fillMaxSize().padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 8.dp),
+            Modifier.fillMaxSize().padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 8.dp),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().heightIn(min = 32.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 28.dp).padding(end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(Icons.Rounded.StarBorder, null, Modifier.size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                AppIconBadge(
+                    icon = Icons.Rounded.StarBorder,
+                    size = 26.dp,
+                    containerColor = Color(0xFFF59E0B).copy(alpha = 0.18f),
+                    contentColor = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFFFBBF24) else Color(0xFFB45309),
+                )
                 Text(
                     text = s["dash.favorites"],
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (favorites.isNotEmpty()) {
                     Box(
                         modifier = Modifier
-                            .size(30.dp)
+                            .size(32.dp)
                             .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
                             .clickable(enabled = !testingAll, onClick = { testAll() }),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (testingAll) CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp)
-                        else Icon(Icons.Rounded.Bolt, s["proxies.testGroup"], Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        else Icon(Icons.Rounded.Bolt, s["proxies.testGroup"], Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
@@ -757,18 +778,18 @@ private fun FavoriteNodesTile(
                             delay <= 0 -> s["proxies.timeout"]
                             else -> "$delay ms"
                         }
-                        val delayColor = when {
-                            delay == null || delay <= 0 -> MaterialTheme.colorScheme.error
-                            delay < 600 -> FavoriteDelayGoodColor
-                            else -> FavoriteDelayWarningColor
-                        }
+                        val delayTint = delayColor(delay)
                         val flag = favoriteFlag(node.name)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                    else Color.Transparent,
+                                )
                                 .clickable { select(group, node) }
-                                .padding(vertical = 5.dp),
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
@@ -810,10 +831,11 @@ private fun FavoriteNodesTile(
                             ) {
                                 when {
                                     isTesting -> CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                                    delayText != null -> Text(delayText, style = MaterialTheme.typography.labelSmall, color = delayColor, maxLines = 1)
+                                    delayText != null -> Text(delayText, style = MaterialTheme.typography.labelSmall, color = delayTint, maxLines = 1)
                                     else -> Icon(Icons.Rounded.Bolt, s["proxies.delay"], Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
+                            Spacer(Modifier.width(4.dp))
                             Box(
                                 modifier = Modifier
                                     .size(32.dp)
@@ -831,10 +853,7 @@ private fun FavoriteNodesTile(
     }
 }
 
-private val FavoriteStarColor = Color(0xFFFFC107)
-private val FavoriteDelayGoodColor = Color(0xFF4CAF50)
-private val FavoriteDelayWarningColor = Color(0xFFC57F0A)
-private val FlagEmojiRegex = Regex("\uD83C[\uDDE6-\uDDFF]")
+private val FavoriteStarColor = Color(0xFFF59E0B)
 private val FavoriteRegionFlags = mapOf(
     "hk" to "🇭🇰", "tw" to "🇹🇼", "mo" to "🇲🇴", "cn" to "🇨🇳",
     "jp" to "🇯🇵", "kr" to "🇰🇷", "sg" to "🇸🇬", "us" to "🇺🇸",
@@ -854,8 +873,24 @@ private val FavoriteChineseRegions = mapOf(
     "德国" to "🇩🇪", "德國" to "🇩🇪", "法国" to "🇫🇷", "法國" to "🇫🇷",
 )
 
+private fun containsFlagEmoji(text: String): Boolean {
+    var index = 0
+    while (index < text.length) {
+        val codePoint = text.codePointAt(index)
+        if (codePoint in 0x1F1E6..0x1F1FF) {
+            val nextIndex = index + Character.charCount(codePoint)
+            if (nextIndex < text.length) {
+                val nextCodePoint = text.codePointAt(nextIndex)
+                if (nextCodePoint in 0x1F1E6..0x1F1FF) return true
+            }
+        }
+        index += Character.charCount(codePoint)
+    }
+    return false
+}
+
 private fun favoriteFlag(name: String): String {
-    if (FlagEmojiRegex.containsMatchIn(name)) return ""
+    if (containsFlagEmoji(name)) return ""
     for (token in name.lowercase().split(Regex("[^a-z0-9]+"))) {
         FavoriteRegionFlags[token]?.let { return it }
     }
@@ -876,12 +911,29 @@ private fun DashboardImportAction(icon: ImageVector, label: String, modifier: Mo
 }
 
 @Composable
-private fun DashboardTile(title: String, icon: ImageVector, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Card(modifier, shape = MaterialTheme.shapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-        Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+private fun DashboardTile(
+    title: String,
+    icon: ImageVector,
+    modifier: Modifier,
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    AppCard(modifier = modifier, onClick = onClick) {
+        Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(icon, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                Text(title, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                AppIconBadge(
+                    icon = icon,
+                    size = 26.dp,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f),
+                    contentColor = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             content()
         }

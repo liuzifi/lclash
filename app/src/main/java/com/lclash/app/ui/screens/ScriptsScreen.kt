@@ -46,6 +46,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lclash.app.AppGraph
 import com.lclash.app.data.ScriptItem
 import com.lclash.app.ui.LocalStrings
+import com.lclash.app.ui.components.AppCard
 import com.lclash.app.ui.components.ScreenHeader
 import com.lclash.app.ui.components.formatDateTime
 import kotlinx.coroutines.launch
@@ -100,14 +101,9 @@ fun ScriptsScreen(onBack: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(scripts, key = { it.id }) { script ->
-                    ElevatedCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { editing = script },
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.elevatedCardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        ),
+                    AppCard(
+                        onClick = { editing = script },
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
                             modifier = Modifier

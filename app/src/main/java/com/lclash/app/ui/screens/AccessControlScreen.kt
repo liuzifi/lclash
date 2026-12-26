@@ -63,7 +63,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -93,6 +92,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lclash.app.AppGraph
 import com.lclash.app.data.AppSettings
 import com.lclash.app.ui.LocalStrings
+import com.lclash.app.ui.components.AppModalBottomSheet
 import com.lclash.app.ui.components.ScreenHeader
 import com.lclash.app.ui.components.SectionCard
 import com.lclash.app.ui.components.SwitchRow
@@ -562,10 +562,9 @@ fun AccessControlScreen(onBack: () -> Unit) {
     }
 
     if (showPanel) {
-        ModalBottomSheet(
+        AppModalBottomSheet(
             onDismissRequest = { showPanel = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = MaterialTheme.colorScheme.surface,
         ) {
             AccessControlPanel(
                 draft = draft,

@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lclash.app.AppGraph
 import com.lclash.app.ui.LocalStrings
+import com.lclash.app.ui.components.AppCard
 import com.lclash.app.ui.components.ScreenHeader
 import com.lclash.app.ui.components.formatDateTime
 import com.lclash.core.CoreBridge
@@ -203,13 +204,7 @@ private fun ProviderCard(
     onUpdate: () -> Unit,
 ) {
     val strings = LocalStrings.current
-    ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        ),
-    ) {
+    AppCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()

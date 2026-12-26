@@ -39,6 +39,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lclash.app.AppGraph
 import com.lclash.app.data.RuleItem
 import com.lclash.app.ui.LocalStrings
+import com.lclash.app.ui.components.AppCard
 import com.lclash.app.ui.components.ScreenHeader
 import kotlinx.coroutines.launch
 
@@ -96,12 +97,9 @@ fun RulesScreen(onBack: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(rules, key = { it.id }) { rule ->
-                    ElevatedCard(
+                    AppCard(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.elevatedCardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        ),
+                        shape = MaterialTheme.shapes.medium,
                     ) {
                         Row(
                             modifier = Modifier

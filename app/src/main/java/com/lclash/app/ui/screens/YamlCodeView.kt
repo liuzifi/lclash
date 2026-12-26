@@ -26,6 +26,8 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
     private var styledEnd = -1
     private val spans = mutableListOf<ForegroundColorSpan>()
     private var internalChange = false
+    private var wrap = false
+    private var totalLines = 1
 
     init {
         isSaveEnabled = false
@@ -40,6 +42,7 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
         setPadding((52 * unit).toInt(), (6 * unit).toInt(), (8 * unit).toInt(), (8 * unit).toInt())
         isVerticalScrollBarEnabled = true
         setText(initial)
+        totalLines = 1 + initial.count { it == '\n' }
         if (!editable) {
             keyListener = null
             setTextIsSelectable(true)
@@ -61,10 +64,26 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
                     }
                     styledStart = -1
                     hits = emptyList()
+                    totalLines = 1 + s.count { it == '\n' }
                     changed(s.toString())
                 }
             })
         }
+    }
+
+    /** Toggles soft wrapping. When off, long lines scroll horizontally. */
+    fun setWrapEnabled(enabled: Boolean) {
+        if (wrap == enabled) return
+        wrap = enabled
+        setHorizontallyScrolling(!enabled)
+        isHorizontalScrollBarEnabled = !enabled
+        if (enabled) {
+            breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+            hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
+        }
+        scrollTo(0, scrollY)
+        requestLayout()
+        invalidate()
     }
 
     fun applyStyle(palette: EditorColors, matches: List<IntRange>, selected: Int) {
@@ -104,6 +123,7 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
         }
         styledStart = -1
         hits = emptyList()
+        totalLines = 1 + value.count { it == '\n' }
         changed(editableText.toString())
     }
 
@@ -130,15 +150,28 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
     override fun onDraw(canvas: Canvas) {
         val l = layout ?: return super.onDraw(canvas)
         val c = colors ?: return super.onDraw(canvas)
+        val doc = text ?: ""
         val first = l.getLineForVertical((scrollY - paddingTop).coerceAtLeast(0))
         val last = l.getLineForVertical(scrollY + height)
         val from = l.getLineStart(first)
         val to = l.getLineEnd(last).coerceAtMost(length())
         highlight(from, to, c)
-        val active = l.getLineForOffset(selectionStart.coerceIn(0, length()))
+
+        fun logicalStart(line: Int): Boolean = line == 0 || doc.getOrNull(l.getLineStart(line) - 1) == '\n'
+        val selection = selectionStart.coerceIn(0, length())
+        val selectionLine = l.getLineForOffset(selection)
+        var activeStart = selectionLine
+        while (activeStart > 0 && !logicalStart(activeStart)) activeStart--
+        var activeEnd = selectionLine
+        while (activeEnd + 1 < l.lineCount && !logicalStart(activeEnd + 1)) activeEnd++
         fun y(line: Int) = (paddingTop + l.getLineTop(line)).toFloat()
         pen.color = c.line
-        canvas.drawRect(scrollX.toFloat(), y(active), (scrollX + width).toFloat(), y(active + 1), pen)
+        for (line in maxOf(first, activeStart)..minOf(last, activeEnd)) {
+            canvas.drawRect(scrollX.toFloat(), y(line), (scrollX + width).toFloat(), y(line + 1), pen)
+        }
+        var firstNumber = 1
+        val firstStart = l.getLineStart(first)
+        for (i in 0 until firstStart) if (doc[i] == '\n') firstNumber++
         var index = hits.binarySearchBy(from) { it.first }.let { if (it < 0) (-it - 2).coerceAtLeast(0) else it }
         while (index < hits.size) {
             val range = hits[index]
@@ -157,10 +190,13 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
         canvas.drawRect(scrollX.toFloat(), scrollY.toFloat(), scrollX + paddingLeft - 4 * unit, (scrollY + height).toFloat(), pen)
         pen.typeface = Typeface.MONOSPACE
         pen.textAlign = Paint.Align.RIGHT
-        pen.textSize = minOf(textSize * .85f, 63 * unit / lineCount.toString().length)
+        pen.textSize = minOf(textSize * .85f, 63 * unit / totalLines.toString().length)
+        var number = firstNumber
         for (line in first..last) {
-            pen.color = if (line == active) c.key else c.muted
-            canvas.drawText((line + 1).toString(), scrollX + paddingLeft - 9 * unit, (paddingTop + l.getLineBaseline(line)).toFloat(), pen)
+            if (line > first && logicalStart(line)) number++
+            if (!logicalStart(line)) continue
+            pen.color = if (line in activeStart..activeEnd) c.key else c.muted
+            canvas.drawText(number.toString(), scrollX + paddingLeft - 9 * unit, (paddingTop + l.getLineBaseline(line)).toFloat(), pen)
         }
     }
 }

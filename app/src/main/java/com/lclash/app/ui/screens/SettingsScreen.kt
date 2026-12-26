@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -28,12 +29,15 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -74,6 +79,8 @@ import com.lclash.app.data.withGeoUrls
 import com.lclash.app.ui.LocalStrings
 import com.lclash.app.ui.Strings
 import com.lclash.app.ui.geoEventMessage
+import com.lclash.app.ui.components.AppCard
+import com.lclash.app.ui.components.AppIconBadge
 import com.lclash.app.ui.components.ClickRow
 import com.lclash.app.ui.components.LabeledValue
 import com.lclash.app.ui.components.ScreenHeader
@@ -119,10 +126,28 @@ fun ToolsScreen(open: (String) -> Unit) {
         "settings.advanced" to listOf("settings.reloadCore"))
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(strings["tools.title"])
-        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            singleLine = true, shape = MaterialTheme.shapes.extraLarge, placeholder = { Text(strings["common.search"]) },
-            leadingIcon = { Icon(Icons.Rounded.Search, null) })
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp)) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            singleLine = true,
+            shape = MaterialTheme.shapes.extraLarge,
+            placeholder = { Text(strings["common.search"]) },
+            leadingIcon = { Icon(Icons.Rounded.Search, null) },
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+            ),
+        )
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             var found = false
             for ((heading, entries) in sections) {
                 val matches = entries.filter { (key, _, _) ->
@@ -130,14 +155,68 @@ fun ToolsScreen(open: (String) -> Unit) {
                 }
                 if (matches.isEmpty()) continue
                 found = true
-                Text(strings[heading], Modifier.padding(start = 18.dp, top = 20.dp, bottom = 6.dp),
-                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                for ((key, icon, route) in matches) {
-                    ListItem(headlineContent = { Text(strings[key]) }, leadingContent = { Icon(icon, null) },
-                        trailingContent = { Icon(Icons.Rounded.ChevronRight, null) }, modifier = Modifier.clickable { open(route) })
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = strings[heading],
+                        modifier = Modifier.padding(start = 4.dp, top = 12.dp),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    AppCard(modifier = Modifier.fillMaxWidth()) {
+                        val colors = MaterialTheme.colorScheme
+                        val accents = listOf(
+                            colors.primaryContainer to colors.onPrimaryContainer,
+                            colors.secondaryContainer to colors.onSecondaryContainer,
+                            colors.tertiaryContainer to colors.onTertiaryContainer,
+                        )
+                        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                            matches.forEachIndexed { index, (key, icon, route) ->
+                                val accent = accents[index % accents.size]
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { open(route) }
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    AppIconBadge(
+                                        icon = icon,
+                                        size = 38.dp,
+                                        containerColor = accent.first,
+                                        contentColor = accent.second,
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        text = strings[key],
+                                        modifier = Modifier.weight(1f),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (index < matches.lastIndex) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(start = 62.dp, end = 12.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
-            if (!found) Text(strings["common.noneFound"], Modifier.padding(24.dp))
+            if (!found) {
+                Text(
+                    text = strings["common.noneFound"],
+                    modifier = Modifier.padding(24.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.height(16.dp))
         }
     }
 }
@@ -1143,6 +1222,20 @@ private fun ChoiceChips(
                 selected = selected == value,
                 onClick = { onSelect(value) },
                 label = { Text(label) },
+                shape = MaterialTheme.shapes.small,
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = selected == value,
+                    borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                    selectedBorderColor = MaterialTheme.colorScheme.primary,
+                    selectedBorderWidth = 1.dp,
+                ),
             )
         }
     }

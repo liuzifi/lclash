@@ -11,6 +11,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.automirrored.rounded.WrapText
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -29,6 +30,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.lclash.app.AppGraph
 import com.lclash.app.data.Profile
 import com.lclash.app.ui.LocalStrings
+import com.lclash.app.ui.components.AppModalBottomSheet
 import kotlinx.coroutines.*
 
 @Composable
@@ -138,8 +140,8 @@ private fun OutlineSheet(text: String, close: () -> Unit, jump: (Int) -> Unit) {
         value = withContext(Dispatchers.Default) { yamlOutline(text) }
     }
     val filtered = remember(entries, query) { entries?.filter { it.title.contains(query.trim(), ignoreCase = true) } }
-    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.fillMaxHeight(.7f).imePadding().padding(horizontal = 16.dp)) {
+    AppModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxHeight(.7f).padding(horizontal = 16.dp)) {
             OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
                 leadingIcon = { Icon(Icons.Rounded.Search, null) }, label = { Text(s["editor.outline"] + " · " + s["common.search"]) })
             when {
@@ -223,6 +225,7 @@ private fun FileSession(profile: Profile, editing: Boolean, effective: Boolean, 
     var searching by remember { mutableStateOf(false) }
     var outline by remember { mutableStateOf(false) }
     var folded by remember { mutableStateOf(false) }
+    var wrap by remember { mutableStateOf(false) }
     var view by remember { mutableStateOf<YamlCodeView?>(null) }
     var hits by remember { mutableStateOf<List<IntRange>>(emptyList()) }
     var current by remember { mutableIntStateOf(-1) }
@@ -319,6 +322,13 @@ private fun FileSession(profile: Profile, editing: Boolean, effective: Boolean, 
             TextButton(enabled = !saving && view != null, onClick = { closeSearch(); folded = !folded }) {
                 Text(s[if (folded) "editor.expand" else "editor.fold"])
             }
+            FilterChip(
+                selected = wrap,
+                onClick = { wrap = !wrap },
+                enabled = !saving && view != null,
+                label = { Text(s["editor.wrap"]) },
+                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.WrapText, null, Modifier.size(18.dp)) },
+            )
         }
         if (editing && profile.isRemote && !searching) Text(s["profiles.remoteEdit"], Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
         if (draftError) Text(s["editor.draftError"], color = MaterialTheme.colorScheme.error)
@@ -345,6 +355,7 @@ private fun FileSession(profile: Profile, editing: Boolean, effective: Boolean, 
             }, modifier = Modifier.fillMaxSize(), update = {
                 it.isEnabled = !saving && !folded
                 it.visibility = if (folded) android.view.View.INVISIBLE else android.view.View.VISIBLE
+                it.setWrapEnabled(wrap)
                 it.applyStyle(palette, hits, current)
             })
             if (folded) FoldedYaml(text, ::jump)
