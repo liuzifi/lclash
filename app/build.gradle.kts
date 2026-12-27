@@ -22,8 +22,8 @@ android {
         applicationId = "com.lclash.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = "0.2.6"
+        versionCode = 9
+        versionName = "0.2.7"
         resourceConfigurations += listOf("en", "zh")
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -78,12 +78,12 @@ android {
         }
     }
 
-    androidResources {
-        // Bundle all four GEO databases like FlClash. On first launch the core
-        // (geodata-mode=false) needs GEOIP.metadb when parsing GEOIP rules; without
-        // it mihomo downloads the file synchronously and blocks config loading.
-        noCompress += listOf("dat", "mmdb", "metadb")
-    }
+    // Keep the bundled GEO databases (assets/data/*.dat, *.mmdb, *.metadb)
+    // compressible in the APK. GeoResourceManager copies them with
+    // AssetManager.open() on first launch, which supports compressed entries.
+    // Storing the ~43 MB raw bundle uncompressed inflated the release APK by
+    // ~28 MB; letting AAPT2 deflate it keeps all four databases available
+    // offline without the download-size penalty.
 }
 
 kotlin {

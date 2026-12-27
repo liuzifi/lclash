@@ -73,9 +73,7 @@ class AppRepository(private val app: Application) {
         withContext(Dispatchers.IO) {
             try {
                 reloadAllSync()
-                if (_profiles.value.isEmpty()) {
-                    createProfileSync(DEFAULT_PROFILE_LABEL, "", DEFAULT_CONFIG)
-                }
+                removeLegacyDefaultProfilesSync()
                 fixActiveSelectionSync()
                 reloadAllSync()
                 geo.prepareBundled()
@@ -105,7 +103,26 @@ class AppRepository(private val app: Application) {
 
     private fun refreshRulesSync() {
         val activeId = _settings.value.activeProfileId
-        _rules.value = if (activeId > 0) db.rulesForProfile(activeId) else db.allRules()
+        _rules.value = when {
+            _profiles.value.isEmpty() -> emptyList()
+            activeId > 0 -> db.rulesForProfile(activeId)
+            else -> db.allRules()
+        }
+    }
+
+    /** Removes the placeholder profile auto-created by older releases. */
+    private fun removeLegacyDefaultProfilesSync() {
+        val legacy = db.profiles().filter { profile ->
+            profile.label == DEFAULT_PROFILE_LABEL &&
+                profile.url.isBlank() &&
+                profileContent(profile.id).trim() == DEFAULT_CONFIG.trim()
+        }
+        if (legacy.isEmpty()) return
+        legacy.forEach { profile ->
+            db.deleteProfile(profile.id)
+            profileFile(profile.id).delete()
+        }
+        _profiles.value = db.profiles()
     }
 
     private fun refreshProfilesSync() {
@@ -140,13 +157,17 @@ class AppRepository(private val app: Application) {
     private fun fixActiveSelectionSync() {
         val all = db.profiles()
         val currentId = _settings.value.activeProfileId
-        var active = all.firstOrNull { it.id == currentId } ?: all.firstOrNull()
-        // A fresh install starts with a placeholder DIRECT config. Once a real
-        // profile exists, activate it instead of keeping every mode routing to DIRECT.
-        if (active != null && isPlaceholderProfile(active)) {
-            active = all.firstOrNull { !isPlaceholderProfile(it) } ?: active
+        val active = all.firstOrNull { it.id == currentId } ?: all.firstOrNull()
+        if (active == null) {
+            if (currentId != 0L || _settings.value.selectedMap.isNotEmpty()) {
+                _settings.value = _settings.value.copy(
+                    activeProfileId = 0L,
+                    selectedMap = emptyMap(),
+                )
+                settingsStore.save(_settings.value)
+            }
+            return
         }
-        if (active == null) return
         if (active.id != currentId || _settings.value.selectedMap != active.selectedMap) {
             _settings.value = _settings.value.copy(
                 activeProfileId = active.id,
@@ -156,14 +177,9 @@ class AppRepository(private val app: Application) {
         }
     }
 
-    private fun isPlaceholderProfile(profile: Profile): Boolean =
-        profile.url.isBlank() && profileContent(profile.id).trim() == DEFAULT_CONFIG.trim()
-
     private fun shouldAutoActivateImport(): Boolean {
         val currentId = _settings.value.activeProfileId
-        if (currentId <= 0L) return true
-        val active = db.profile(currentId) ?: return true
-        return isPlaceholderProfile(active)
+        return currentId <= 0L || db.profile(currentId) == null
     }
 
     private fun activateImportedProfileSync(id: Long) {
@@ -488,10 +504,6 @@ class AppRepository(private val app: Application) {
             db.deleteProfile(id)
             profileFile(id).delete()
             refreshProfilesSync()
-            if (_profiles.value.isEmpty()) {
-                createProfileSync(DEFAULT_PROFILE_LABEL, "", DEFAULT_CONFIG)
-                refreshProfilesSync()
-            }
             fixActiveSelectionSync()
             refreshRulesSync()
         }

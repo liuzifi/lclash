@@ -85,6 +85,10 @@ class ServiceController(private val app: Application) {
      * yet. Returns true when the request could be handled immediately.
      */
     fun requestStart(): Boolean {
+        if (AppGraph.repository.profiles.value.isEmpty()) {
+            AppGraph.repository.postMessage("尚未选择配置")
+            return false
+        }
         val prepare = SystemVpnService.prepare(app)
         if (prepare != null) {
             GlobalState.log("VPN permission required; opening MainActivity")
@@ -121,6 +125,10 @@ class ServiceController(private val app: Application) {
     suspend fun warmUpCore() {
         stateMutex.withLock {
             if (_runState.value != RunState.STOPPED) return@withLock
+            if (AppGraph.repository.profiles.value.isEmpty()) {
+                _lastError.value = null
+                return@withLock
+            }
             try {
                 applyCoreConfig()
                 _lastError.value = null
@@ -146,6 +154,7 @@ class ServiceController(private val app: Application) {
     suspend fun reloadConfig(): Boolean = stateMutex.withLock {
         val state = _runState.value
         if (state == RunState.STOPPING) return@withLock false
+        if (AppGraph.repository.profiles.value.isEmpty()) return@withLock false
         val result = try {
             Result.success(applyCoreConfig())
         } catch (cancelled: CancellationException) {
@@ -230,6 +239,11 @@ class ServiceController(private val app: Application) {
             RunState.STARTED, RunState.STARTING -> return@withLock Result.success(Unit)
             else -> Unit
         }
+        if (AppGraph.repository.profiles.value.isEmpty()) {
+            _lastError.value = "尚未选择配置"
+            AppGraph.repository.postMessage("尚未选择配置")
+            return@withLock Result.failure(IllegalStateException("尚未选择配置"))
+        }
         if (SystemVpnService.prepare(app) != null) {
             _lastError.value = "需要授予 VPN 权限"
             return@withLock Result.failure(IllegalStateException("需要授予 VPN 权限"))
@@ -289,12 +303,14 @@ class ServiceController(private val app: Application) {
             GlobalState.log("Lclash VPN stopped")
         }
         // Keep the core's proxy listeners alive so the proxy list stays browsable.
-        try {
-            applyCoreConfig()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Throwable) {
-            GlobalState.log("Core re-warm after stop failed: $error")
+        if (AppGraph.repository.profiles.value.isNotEmpty()) {
+            try {
+                applyCoreConfig()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                GlobalState.log("Core re-warm after stop failed: $error")
+            }
         }
         Result.success(Unit)
     }

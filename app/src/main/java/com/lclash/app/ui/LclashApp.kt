@@ -142,11 +142,15 @@ fun LclashApp(
     ) { /* Foreground service still runs if the user declines notifications. */ }
 
     val startVpn: () -> Unit = {
-        val prepare = SystemVpnService.prepare(context)
-        if (prepare != null) {
-            vpnPermissionLauncher.launch(prepare)
+        if (repository.profiles.value.isEmpty()) {
+            repository.postMessage(strings["dash.noProfile"])
         } else {
-            scope.launch { controller.start() }
+            val prepare = SystemVpnService.prepare(context)
+            if (prepare != null) {
+                vpnPermissionLauncher.launch(prepare)
+            } else {
+                scope.launch { controller.start() }
+            }
         }
     }
     val stopVpn: () -> Unit = {
@@ -176,7 +180,10 @@ fun LclashApp(
     LaunchedEffect(Unit) {
         repository.awaitInitialized()
         val initial = repository.settings.value
-        if ((initial.autoRun || initial.silentLaunch) && runState == RunState.STOPPED) {
+        if ((initial.autoRun || initial.silentLaunch) &&
+            repository.profiles.value.isNotEmpty() &&
+            runState == RunState.STOPPED
+        ) {
             startVpn()
         }
     }
