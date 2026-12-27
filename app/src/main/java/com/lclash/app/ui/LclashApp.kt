@@ -8,7 +8,6 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -63,9 +62,11 @@ import com.lclash.app.ui.screens.SettingsScreen
 import com.lclash.app.ui.screens.ToolsScreen
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
@@ -305,59 +306,75 @@ fun LclashApp(
                 }
             },
         ) { padding ->
-            Box(
+            val destination = subScreen ?: "tab-$selectedTab"
+            Surface(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
+                color = MaterialTheme.colorScheme.background,
             ) {
-                pages.SaveableStateProvider(subScreen ?: "tab-$selectedTab") {
                 AnimatedContent(
-                    targetState = subScreen ?: "tab-$selectedTab",
+                    targetState = destination,
                     transitionSpec = {
-                        if (settings.tabAnimation) {
-                            // Finish fading the old page out before fading the new page in,
-                            // so two opaque pages never overlap as a double image.
-                            fadeIn(animationSpec = tween(durationMillis = 180, delayMillis = 80)) togetherWith
-                                fadeOut(animationSpec = tween(durationMillis = 80))
+                        if (!settings.tabAnimation) {
+                            EnterTransition.None togetherWith ExitTransition.None
                         } else {
-                            androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+                            // Drop the old page immediately and only settle the
+                            // incoming content, so previous pixels never linger
+                            // behind or double-expose during a tab switch.
+                            val forward = if (targetState.startsWith("tab-") && initialState.startsWith("tab-")) {
+                                (targetState.removePrefix("tab-").toIntOrNull() ?: 0) >=
+                                    (initialState.removePrefix("tab-").toIntOrNull() ?: 0)
+                            } else {
+                                true
+                            }
+                            (fadeIn(animationSpec = tween(140), initialAlpha = 0.86f) +
+                                slideInHorizontally(animationSpec = tween(140)) { width ->
+                                    if (forward) width / 36 else -width / 36
+                                }).togetherWith(ExitTransition.None)
                         }
                     },
                     label = "application-tab",
-                ) { destination ->
-                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                when (val route = destination.takeUnless { it.startsWith("tab-") }) {
-                    "scripts" -> ScriptsScreen(onBack = ::back)
-                    "rules" -> RulesScreen(onBack = ::back)
-                    "access" -> AccessControlScreen(onBack = ::back)
-                    "logs" -> LogsScreen(onBack = ::back)
-                    "dns" -> DnsScreen(onBack = ::back)
-                    "providers" -> ProvidersScreen(onBack = ::back)
-                    "connections" -> ConnectionsScreen(runState = runState, onStart = startVpn, onBack = ::back)
-                    null -> when (destination.removePrefix("tab-").toIntOrNull() ?: selectedTab) {
-                        0 -> DashboardScreen(
-                            runState = runState,
-                            onStart = startVpn,
-                            onStop = stopVpn,
-                            onOpenTab = { selectedTab = it },
-                            onOpenConnections = { subScreen = "connections" },
-                        )
-                        1 -> ProxiesScreen(runState = runState, onOpenProfiles = { selectedTab = 2 }, onProviders = { subScreen = "providers" })
-                        2 -> ProfilesScreen(
-                            onOpenScripts = { subScreen = "scripts" },
-                        )
-                        3 -> ToolsScreen { subScreen = it }
-                        else -> Unit
+                ) { target ->
+                    pages.SaveableStateProvider(target) {
+                        val hash = target.indexOf('#')
+                        val routeName = if (hash >= 0) target.substring(0, hash) else target
+                        val focusAnchor = if (hash >= 0) {
+                            target.substring(hash + 1).takeIf { it.isNotBlank() }
+                        } else {
+                            null
+                        }
+                        when (val route = routeName.takeUnless { it.startsWith("tab-") }) {
+                            "scripts" -> ScriptsScreen(onBack = ::back)
+                            "rules" -> RulesScreen(onBack = ::back)
+                            "access" -> AccessControlScreen(onBack = ::back, focusAnchor = focusAnchor)
+                            "logs" -> LogsScreen(onBack = ::back)
+                            "dns" -> DnsScreen(onBack = ::back, focusAnchor = focusAnchor)
+                            "providers" -> ProvidersScreen(onBack = ::back)
+                            "connections" -> ConnectionsScreen(runState = runState, onStart = startVpn, onBack = ::back)
+                            null -> when (target.removePrefix("tab-").toIntOrNull() ?: selectedTab) {
+                                0 -> DashboardScreen(
+                                    runState = runState,
+                                    onStart = startVpn,
+                                    onStop = stopVpn,
+                                    onOpenTab = { selectedTab = it },
+                                    onOpenConnections = { subScreen = "connections" },
+                                )
+                                1 -> ProxiesScreen(runState = runState, onOpenProfiles = { selectedTab = 2 }, onProviders = { subScreen = "providers" })
+                                2 -> ProfilesScreen(
+                                    onOpenScripts = { subScreen = "scripts" },
+                                )
+                                3 -> ToolsScreen { subScreen = it }
+                                else -> Unit
+                            }
+                            else -> SettingsScreen(
+                                page = route, focusAnchor = focusAnchor, onBack = ::back,
+                                onOpenScripts = { child("scripts") }, onOpenRules = { child("rules") },
+                                onOpenAccessControl = { child("access") }, onOpenLogs = { child("logs") },
+                                onOpenDns = { child("dns") }, onOpenProviders = { child("providers") },
+                            )
+                        }
                     }
-                    else -> SettingsScreen(
-                        page = route, onBack = ::back,
-                        onOpenScripts = { child("scripts") }, onOpenRules = { child("rules") },
-                        onOpenAccessControl = { child("access") }, onOpenLogs = { child("logs") },
-                        onOpenDns = { child("dns") }, onOpenProviders = { child("providers") },
-                    )
-                }
-                }
-                }
                 }
             }
         }

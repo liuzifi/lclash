@@ -112,6 +112,7 @@ fun ProfilesScreen(
     var searching by rememberSaveable { mutableStateOf(false) }
     var sorting by remember { mutableStateOf(false) }
     var previewProfile by remember { mutableStateOf<Profile?>(null) }
+    var fileToEdit by remember { mutableStateOf<Profile?>(null) }
     var overwriteProfile by remember { mutableStateOf<Profile?>(null) }
     var exportId by rememberSaveable { mutableStateOf<Long?>(null) }
     var failures by remember { mutableStateOf(emptyList<String>()) }
@@ -136,7 +137,7 @@ fun ProfilesScreen(
     var updatingId by remember { mutableStateOf<Long?>(null) }
 
     fun reloadCoreIfNeeded() {
-        scope.launch { controller.reloadConfig() }
+        controller.reloadConfigAsync()
     }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/yaml")) { uri ->
@@ -329,16 +330,7 @@ fun ProfilesScreen(
                         isUpdating = updatingId == profile.id,
                         scriptLabel = scripts.firstOrNull { it.id == profile.scriptId }?.label,
                         onActivate = {
-                            if (!isActive) {
-                                scope.launch {
-                                    repository.setActiveProfile(profile.id).onSuccess {
-                                        if (!controller.reloadConfig() && activeId > 0 && repository.settings.value.activeProfileId == profile.id) {
-                                            repository.setActiveProfile(activeId)
-                                            controller.reloadConfig()
-                                        }
-                                    }.onFailure { repository.postMessage(it.message ?: "error") }
-                                }
-                            }
+                            if (!isActive) controller.switchActiveProfile(profile.id)
                         },
                         onUpdate = {
                             if (updatingId == null) {
@@ -352,6 +344,7 @@ fun ProfilesScreen(
                             }
                         },
                         onEdit = { editingProfile = profile },
+                        onEditFile = { fileToEdit = profile },
                         onDelete = { deletingProfile = profile },
                         onScript = { overwriteProfile = profile },
                         onQr = { qrProfile = profile },
@@ -396,6 +389,12 @@ fun ProfilesScreen(
     }
 
     previewProfile?.let { profile -> ProfileFileDialog(profile, false, { previewProfile = null }) {} }
+    fileToEdit?.let { profile ->
+        ProfileFileDialog(profile, editing = true, onDismiss = { fileToEdit = null }) {
+            fileToEdit = null
+            if (profile.id == repository.settings.value.activeProfileId) reloadCoreIfNeeded()
+        }
+    }
     overwriteProfile?.let { profile -> ProfileOverwriteDialog(
         profile = profiles.firstOrNull { it.id == profile.id } ?: profile,
         scripts = scripts,
@@ -409,10 +408,6 @@ fun ProfilesScreen(
         AddProfileDialog(
             urlMode = !localEditor,
             onDismiss = { showAddDialog = false },
-            onScanQr = {
-                showAddDialog = false
-                qrLauncher.launch(arrayOf("image/*"))
-            },
             onImported = {
                 showAddDialog = false
                 reloadCoreIfNeeded()
@@ -490,6 +485,7 @@ private fun ProfileCard(
     onActivate: () -> Unit,
     onUpdate: () -> Unit,
     onEdit: () -> Unit,
+    onEditFile: () -> Unit,
     onDelete: () -> Unit,
     onScript: () -> Unit,
     onQr: () -> Unit,
@@ -549,6 +545,7 @@ private fun ProfileCard(
                         fun close(action: () -> Unit) { menu = false; action() }
                         if (!more) {
                         DropdownMenuItem(text = { Text(strings["profiles.edit"]) }, leadingIcon = { Icon(Icons.Rounded.Edit, null) }, onClick = { close(onEdit) })
+                        DropdownMenuItem(text = { Text(strings["profiles.editFile"]) }, leadingIcon = { Icon(Icons.Rounded.Code, null) }, onClick = { close(onEditFile) })
                         DropdownMenuItem(text = { Text(strings["profiles.preview"]) }, leadingIcon = { Icon(Icons.Rounded.Visibility, null) }, onClick = { close(onPreview) })
                         if (profile.isRemote) DropdownMenuItem(text = { Text(strings["profiles.update"]) }, leadingIcon = { Icon(Icons.Rounded.SyncAlt, null) }, onClick = { close(onUpdate) })
                         DropdownMenuItem(text = { Text(strings["tools.more"]) }, leadingIcon = { Icon(Icons.Rounded.MoreHoriz, null) }, trailingIcon = { Icon(Icons.Rounded.ChevronRight, null) }, onClick = { more = true })
@@ -632,7 +629,6 @@ private fun ProfileCard(
 private fun AddProfileDialog(
     urlMode: Boolean,
     onDismiss: () -> Unit,
-    onScanQr: () -> Unit,
     onImported: () -> Unit,
 ) {
     val strings = LocalStrings.current
@@ -684,15 +680,6 @@ private fun AddProfileDialog(
         title = { Text(strings[if (urlMode) "profiles.addUrl" else "profiles.addLocal"]) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(
-                    onClick = onScanQr,
-                    enabled = !importing,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Rounded.PhotoLibrary, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(strings["profiles.scanQr"])
-                }
                 if (failed) Text(strings["profiles.invalid"], color = MaterialTheme.colorScheme.error)
                 if (!urlMode) OutlinedTextField(
                     value = label,

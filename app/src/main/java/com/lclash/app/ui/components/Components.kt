@@ -1,5 +1,7 @@
 package com.lclash.app.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,6 +17,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -26,6 +30,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -40,6 +51,54 @@ import androidx.compose.ui.unit.dp
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.delay
+
+/**
+ * Wraps a setting row so that navigating to `page#anchor` scrolls it into view
+ * and briefly highlights it. Non-matching anchors add no visual or layout
+ * overhead beyond a lightweight box.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun SettingAnchor(
+    id: String,
+    focusId: String?,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val focused = focusId == id
+    val requester = remember { BringIntoViewRequester() }
+    var highlighted by remember(id) { mutableStateOf(false) }
+    LaunchedEffect(focused) {
+        if (!focused) {
+            highlighted = false
+            return@LaunchedEffect
+        }
+        highlighted = true
+        withFrameNanos { }
+        requester.bringIntoView()
+        delay(1800L)
+        highlighted = false
+    }
+    val highlight by animateColorAsState(
+        targetValue = if (highlighted) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+        } else {
+            Color.Transparent
+        },
+        animationSpec = tween(durationMillis = 320),
+        label = "setting-highlight",
+    )
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .bringIntoViewRequester(requester)
+            .clip(RoundedCornerShape(10.dp))
+            .background(highlight),
+    ) {
+        content()
+    }
+}
 
 /** Shared flat card: surfaceContainerLow + hairline outline, consistent across pages. */
 @Composable

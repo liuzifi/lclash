@@ -468,15 +468,16 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
 
         fun logicalStart(line: Int): Boolean = line == 0 || doc.getOrNull(l.getLineStart(line) - 1) == '\n'
         val selection = selectionStart.coerceIn(0, length())
-        val selectionLine = l.getLineForOffset(selection)
-        var activeStart = selectionLine
-        while (activeStart > 0 && !logicalStart(activeStart)) activeStart--
-        var activeEnd = selectionLine
-        while (activeEnd + 1 < l.lineCount && !logicalStart(activeEnd + 1)) activeEnd++
+        // Use the newline index even when one logical line wraps over thousands of rows.
+        val active = newlineCountBefore(selection)
+        val activeFrom = if (active == 0) 0 else newlineOffsets[active - 1] + 1
+        val activeTo = newlineOffsets.getOrNull(active) ?: length()
         fun y(line: Int) = (paddingTop + l.getLineTop(line)).toFloat()
-        pen.color = c.line
-        for (line in maxOf(first, activeStart)..minOf(last, activeEnd)) {
-            canvas.drawRect(scrollX.toFloat(), y(line), (scrollX + width).toFloat(), y(line + 1), pen)
+        if (activeTo >= from && activeFrom <= to) {
+            val start = maxOf(first, l.getLineForOffset(activeFrom))
+            val end = minOf(last, l.getLineForOffset(activeTo))
+            pen.color = c.line
+            if (start <= end) canvas.drawRect(scrollX.toFloat(), y(start), (scrollX + width).toFloat(), y(end + 1), pen)
         }
         if (flashAlpha > 0f && flashStart in 0..length()) {
             val flashFrom = l.getLineForOffset(flashStart.coerceIn(0, length()))
@@ -516,9 +517,9 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
         pen.textSize = minOf(textSize * .85f, 63 * unit / lineNumberDigits)
         var number = firstNumber
         for (line in first..last) {
-            if (line > first && logicalStart(line)) number++
             if (!logicalStart(line)) continue
-            pen.color = if (line in activeStart..activeEnd) c.key else c.muted
+            if (line > first) number++
+            pen.color = if (number == active + 1) c.key else c.muted
             canvas.drawText(number.toString(), scrollX + paddingLeft - 9 * unit, (paddingTop + l.getLineBaseline(line)).toFloat(), pen)
         }
     }

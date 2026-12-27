@@ -130,27 +130,21 @@ fun DashboardScreen(
                 IconButton(onClick = { editing = true }) { Icon(Icons.Rounded.Edit, strings["dash.edit"]) }
             })
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-                val columns = when { maxWidth >= 840.dp -> 4; maxWidth >= 320.dp -> 2; else -> 1 }
-                val rows = remember(columns, settings.dashboardCards) {
-                    val result = mutableListOf<MutableList<Pair<String, Int>>>()
-                    for (id in settings.dashboardCards) {
-                        val span = if (id in listOf("profile", "speed", "add", "wideMode", "favorites")) minOf(columns, 2) else 1
-                        if (result.isEmpty() || result.last().sumOf { it.second } + span > columns) result.add(mutableListOf())
-                        result.last().add(id to span)
-                    }
-                    result
+                val panels = if (maxWidth >= 840.dp) 2 else 1
+                val paired = maxWidth >= 320.dp
+                val rows = remember(panels, paired, settings.dashboardCards) {
+                    dashboardPanels(settings.dashboardCards, paired).chunked(panels)
                 }
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, maxLines = 4, overflow = TextOverflow.Ellipsis) }
                     for (row in rows) {
-                        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            for ((id, span) in row) key(id) {
+                        DashboardRow(row) { id, tileModifier, wide ->
                                 if (id == "favorites") {
                                     FavoriteNodesTile(
                                         settings = settings,
                                         state = runState,
-                                        modifier = Modifier.weight(span.toFloat()).fillMaxHeight(),
+                                        modifier = tileModifier,
                                         openProxies = { onOpenTab(1) },
                                     )
                                 } else {
@@ -176,7 +170,8 @@ fun DashboardScreen(
                                 DashboardTile(
                                     title = titles.getValue(id),
                                     icon = icon,
-                                    modifier = Modifier.weight(span.toFloat()).fillMaxHeight(),
+                                    modifier = tileModifier,
+                                    compact = id in compactCards,
                                     onClick = onTileClick,
                                 ) {
                                     when (id) {
@@ -215,7 +210,7 @@ fun DashboardScreen(
                                             if (id == "wideMode") Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 for (mode in modes) FilterChip(selected == mode, { switch(mode) }, { Text(strings["dash.$mode"]) }, enabled = !changing && !busy)
                                             } else for (mode in modes) {
-                                                Row(Modifier.fillMaxWidth().clickable(enabled = !changing && !busy) { switch(mode) }.heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Row(Modifier.fillMaxWidth().weight(1f).heightIn(min = 48.dp).clickable(enabled = !changing && !busy) { switch(mode) }, verticalAlignment = Alignment.CenterVertically) {
                                                     RadioButton(selected == mode, null)
                                                     Text(strings["dash.$mode"], Modifier.padding(start = 8.dp))
                                                 }
@@ -223,8 +218,8 @@ fun DashboardScreen(
                                         }
                                         "network" -> NetworkTile(local = false, refreshKey = ipRefreshKey)
                                         "lan" -> NetworkTile(local = true, refreshKey = ipRefreshKey)
-                                        "vpn" -> {
-                                            Text(strings["dash.state.${runState.name.lowercase()}"])
+                                        "vpn" -> Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(strings["dash.state.${runState.name.lowercase()}"], Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                                             Switch(started, { if (it) onStart() else onStop() }, enabled = !busy)
                                         }
                                         "add" -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -238,11 +233,8 @@ fun DashboardScreen(
                                             DashboardImportAction(Icons.Rounded.Link, strings["dash.subscriptionUrl"], Modifier.weight(1f)) { showUrlDialog = true }
                                         }
                                         "traffic" -> {
-                                            Text("↑ ${formatBytes(total.up)}", style = MaterialTheme.typography.titleMedium)
-                                            Text("↓ ${formatBytes(total.down)}", style = MaterialTheme.typography.titleMedium)
-                                            Spacer(Modifier.height(4.dp))
-                                            Text(strings["dash.uptime"], style = MaterialTheme.typography.labelMedium)
-                                            Text(formatDuration(if (started) (now - startedAt).coerceAtLeast(0L) else 0L))
+                                            val uptime = formatDuration(if (started) (now - startedAt).coerceAtLeast(0L) else 0L)
+                                            TrafficSummary(total, uptime, wide && paired)
                                         }
                                         "memory" -> {
                                             Text(if (memory > 0) formatBytes(memory) else "—", style = MaterialTheme.typography.titleLarge)
@@ -254,9 +246,6 @@ fun DashboardScreen(
                                     }
                                 }
                                 }
-                            }
-                            val remaining = columns - row.sumOf { it.second }
-                            if (remaining > 0) Spacer(Modifier.weight(remaining.toFloat()))
                         }
                     }
                     Spacer(Modifier.height(88.dp))
@@ -630,12 +619,14 @@ private fun FavoriteNodesTile(
 ) {
     val s = LocalStrings.current
     val repository = AppGraph.repository
+    val controller = AppGraph.controller
     val scope = rememberCoroutineScope()
     val delays by CoreEvents.delays.collectAsStateWithLifecycle()
+    val configRevision by controller.configRevision.collectAsStateWithLifecycle()
     var groups by remember { mutableStateOf(emptyList<ProxyGroupUi>()) }
     var testingAll by remember { mutableStateOf(false) }
     val testing = remember { mutableStateMapOf<String, Boolean>() }
-    LaunchedEffect(settings.favoriteNodes, settings.activeProfileId, state, settings.selectedMap) {
+    LaunchedEffect(settings.favoriteNodes, settings.activeProfileId, state, settings.selectedMap, configRevision) {
         groups = loadProxyGroups()
     }
     val favorites = settings.favoriteNodes.mapNotNull { key ->
@@ -876,16 +867,86 @@ private fun DashboardImportAction(icon: ImageVector, label: String, modifier: Mo
     }
 }
 
+private val compactCards = setOf("network", "lan", "memory", "vpn")
+private val wideCards = setOf("profile", "speed", "add", "wideMode", "favorites")
+
+private data class DashboardPanel(val left: List<String>, val right: List<String> = emptyList())
+
+// Wide cards delimit runs, so packing never moves a tile across a wide card.
+private fun dashboardPanels(cards: List<String>, paired: Boolean): List<DashboardPanel> = buildList {
+    val pending = cards.toMutableList()
+    while (pending.isNotEmpty()) {
+        val first = pending.removeAt(0)
+        if (!paired || first in wideCards || pending.isEmpty() || pending.first() in wideCards) {
+            add(DashboardPanel(listOf(first)))
+            continue
+        }
+        val second = pending.removeAt(0)
+        val left = mutableListOf(first)
+        val right = mutableListOf(second)
+        if ((first in compactCards) != (second in compactCards)) {
+            val next = pending.takeWhile { it !in wideCards }.firstOrNull { it in compactCards }
+            if (next != null) {
+                (if (first in compactCards) left else right).add(next)
+                pending.remove(next)
+            } else {
+                add(DashboardPanel(left))
+                pending.add(0, second)
+                continue
+            }
+        }
+        add(DashboardPanel(left, right))
+    }
+}
+
+@Composable
+private fun DashboardRow(row: List<DashboardPanel>, tile: @Composable (String, Modifier, Boolean) -> Unit) {
+    val gap = Arrangement.spacedBy(8.dp)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = gap) {
+        for (panel in row) {
+            Row(Modifier.weight(1f).height(IntrinsicSize.Min), horizontalArrangement = gap) {
+                for (stack in listOf(panel.left, panel.right)) {
+                    if (stack.isEmpty()) continue
+                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = gap) {
+                        for (id in stack) key(id) {
+                            tile(id, Modifier.fillMaxWidth().weight(1f), panel.right.isEmpty())
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrafficSummary(total: Traffic, uptime: String, horizontal: Boolean) {
+    val strings = LocalStrings.current
+    val content: @Composable (Modifier) -> Unit = { part ->
+        Column(part) {
+            Text("↑ ${formatBytes(total.up)}", style = MaterialTheme.typography.titleMedium)
+            Text("↓ ${formatBytes(total.down)}", style = MaterialTheme.typography.titleMedium)
+        }
+        Column(part) {
+            Text(strings["dash.uptime"], style = MaterialTheme.typography.labelMedium)
+            Text(uptime)
+        }
+    }
+    if (horizontal) Row(Modifier.fillMaxWidth()) { content(Modifier.weight(1f)) }
+    else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { content(Modifier) }
+}
+
 @Composable
 private fun DashboardTile(
     title: String,
     icon: ImageVector,
     modifier: Modifier,
+    compact: Boolean,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     AppCard(modifier = modifier, onClick = onClick) {
-        Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        val inset = if (compact) 8.dp else 12.dp
+        Column(Modifier.fillMaxSize().padding(inset), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AppIconBadge(
                     icon = icon,

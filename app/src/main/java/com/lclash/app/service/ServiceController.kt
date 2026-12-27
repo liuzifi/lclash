@@ -18,8 +18,10 @@ import com.lclash.service.ServiceConfig
 import com.lclash.service.VpnService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -50,8 +52,14 @@ enum class RunState {
  */
 class ServiceController(private val app: Application) {
     private val stateMutex = Mutex()
+    private val lifetimeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val switchMutex = Mutex()
     private val _runState = MutableStateFlow(RunState.STOPPED)
     val runState = _runState.asStateFlow()
+
+    /** Increments whenever the core finishes applying a new effective config. */
+    private val _configRevision = MutableStateFlow(0L)
+    val configRevision = _configRevision.asStateFlow()
 
     private val _startedAt = MutableStateFlow(0L)
     val startedAt: kotlinx.coroutines.flow.StateFlow<Long> = _startedAt.asStateFlow()
@@ -150,11 +158,47 @@ class ServiceController(private val app: Application) {
         }
     }
 
+    /**
+     * Switches the active profile from a process-wide scope so leaving the
+     * profiles tab cannot cancel a slow reload (large profiles take seconds
+     * to build and parse). Rolls back to the previous profile if the core
+     * rejects the new config.
+     */
+    fun switchActiveProfile(profileId: Long) {
+        lifetimeScope.launch {
+            switchMutex.withLock {
+                val previousId = AppGraph.repository.settings.value.activeProfileId
+                val result = AppGraph.repository.setActiveProfile(profileId)
+                if (result.isFailure) {
+                    AppGraph.repository.postMessage(result.exceptionOrNull()?.message ?: "error")
+                    return@withLock
+                }
+                if (!reloadConfig() && previousId > 0 &&
+                    AppGraph.repository.settings.value.activeProfileId == profileId
+                ) {
+                    AppGraph.repository.setActiveProfile(previousId)
+                    reloadConfig()
+                }
+            }
+        }
+    }
+
+    /** Fire-and-forget reload that survives screen navigation. */
+    fun reloadConfigAsync() {
+        lifetimeScope.launch { reloadConfig() }
+    }
+
     /** Re-applies the active profile/rules/scripts without restarting the TUN. */
     suspend fun reloadConfig(): Boolean = stateMutex.withLock {
+        withContext(NonCancellable) {
+            reloadConfigLocked()
+        }
+    }
+
+    private suspend fun reloadConfigLocked(): Boolean {
         val state = _runState.value
-        if (state == RunState.STOPPING) return@withLock false
-        if (AppGraph.repository.profiles.value.isEmpty()) return@withLock false
+        if (state == RunState.STOPPING) return false
+        if (AppGraph.repository.profiles.value.isEmpty()) return false
         val result = try {
             Result.success(applyCoreConfig())
         } catch (cancelled: CancellationException) {
@@ -173,7 +217,7 @@ class ServiceController(private val app: Application) {
             runCatching { AppGraph.repository.refreshNotificationParams() }
                 .onFailure { GlobalState.log("Notification refresh failed: $it") }
         }
-        result.isSuccess
+        return result.isSuccess
     }
 
     private suspend fun applyCoreConfig() = withContext(Dispatchers.IO) {
@@ -188,6 +232,7 @@ class ServiceController(private val app: Application) {
             quickSetupShared(initParams, setupParams, signature)
         } ?: error("核心初始化超时")
         if (message.isNotEmpty()) error("核心初始化失败：$message")
+        _configRevision.value = _configRevision.value + 1L
     }
 
     /**

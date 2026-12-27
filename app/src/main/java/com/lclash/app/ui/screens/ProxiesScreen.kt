@@ -98,8 +98,10 @@ fun ProxiesScreen(
 ) {
     val strings = LocalStrings.current
     val repository = AppGraph.repository
+    val controller = AppGraph.controller
     val settings by repository.settings.collectAsStateWithLifecycle()
     val delays by CoreEvents.delays.collectAsStateWithLifecycle()
+    val configRevision by controller.configRevision.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
     var groups by remember { mutableStateOf<List<ProxyGroupUi>>(emptyList()) }
@@ -122,8 +124,9 @@ fun ProxiesScreen(
         loading = false
     }
 
-    LaunchedEffect(runState, settings.activeProfileId) {
-        // Core warm-up is asynchronous on cold start; retry briefly.
+    LaunchedEffect(runState, settings.activeProfileId, configRevision) {
+        // Core warm-up / profile reload is asynchronous; refresh again once a
+        // config actually finishes applying, and retry briefly if empty.
         repeat(3) {
             refresh()
             if (groups.isNotEmpty()) return@LaunchedEffect

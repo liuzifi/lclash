@@ -59,6 +59,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lclash.app.AppGraph
@@ -85,6 +86,7 @@ import com.lclash.app.ui.components.ClickRow
 import com.lclash.app.ui.components.LabeledValue
 import com.lclash.app.ui.components.ScreenHeader
 import com.lclash.app.ui.components.SectionCard
+import com.lclash.app.ui.components.SettingAnchor
 import com.lclash.app.ui.components.SwitchRow
 import com.lclash.app.ui.components.formatBytes
 import com.lclash.service.AccessControlMode
@@ -96,34 +98,18 @@ import kotlinx.coroutines.withContext
 fun ToolsScreen(open: (String) -> Unit) {
     val strings = LocalStrings.current
     var query by rememberSaveable { mutableStateOf("") }
-    val sections = listOf(
-        "tools.more" to listOf(
-            Triple("connections.title", Icons.Rounded.Lan, "connections"),
-            Triple("settings.geo", Icons.Rounded.Public, "settings.geo"),
-            Triple("settings.logs", Icons.Rounded.ReceiptLong, "logs"),
-            Triple("settings.providers", Icons.Rounded.CloudDownload, "providers"),
-        ),
-        "settings.title" to listOf(
-            Triple("settings.application", Icons.Rounded.AppSettingsAlt, "settings.application"),
-            Triple("settings.general", Icons.Rounded.Palette, "settings.general"),
-            Triple("settings.backup", Icons.Rounded.Backup, "settings.backup"),
-            Triple("settings.accessControl", Icons.Rounded.Apps, "access"),
-            Triple("settings.core", Icons.Rounded.Tune, "settings.core"),
-            Triple("settings.network", Icons.Rounded.VpnKey, "settings.network"),
-            Triple("settings.dnsSettings", Icons.Rounded.Dns, "dns"),
-            Triple("settings.rules", Icons.Rounded.Rule, "rules"),
-            Triple("settings.scripts", Icons.Rounded.Code, "scripts"),
-            Triple("settings.advanced", Icons.Rounded.Settings, "settings.advanced"),
-            Triple("settings.about", Icons.Rounded.Info, "settings.about"),
-        ),
-    )
-    val aliases = mapOf("settings.general" to listOf("settings.theme", "settings.language"),
-        "settings.application" to listOf("settings.autoRun", "settings.lightMode", "settings.tabAnimation", "settings.autoCloseConnections"),
-        "settings.core" to listOf("settings.customUserAgent", "settings.logLevel", "settings.customHosts", "settings.unifiedDelay", "settings.tcpConcurrent"),
-        "settings.network" to listOf("settings.mixedPort", "settings.systemProxy", "settings.allowBypass", "settings.testUrl", "settings.bypassDomain"),
-        "settings.backup" to listOf("settings.webdavUrl", "settings.undoRestore"),
-        "connections.title" to listOf("tab.connections", "dash.quickConnections"),
-        "settings.advanced" to listOf("settings.reloadCore"))
+    val searching = query.isNotBlank()
+    val visibleByGroup = remember(query, strings) {
+        if (!searching) {
+            SETTING_SEARCH_ENTRIES.filter { it.anchor == null }.groupBy { it.group }
+        } else {
+            SETTING_SEARCH_ENTRIES
+                .mapNotNull { entry -> entry.matchScore(strings, query)?.let { entry to it } }
+                .sortedByDescending { it.second }
+                .map { it.first }
+                .groupBy { it.group }
+        }
+    }
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(strings["tools.title"])
         OutlinedTextField(
@@ -149,10 +135,8 @@ fun ToolsScreen(open: (String) -> Unit) {
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             var found = false
-            for ((heading, entries) in sections) {
-                val matches = entries.filter { (key, _, _) ->
-                    (aliases[key].orEmpty() + key).any { strings[it].contains(query.trim(), true) }
-                }
+            for (heading in listOf(SETTING_GROUP_MORE, SETTING_GROUP_SETTINGS)) {
+                val matches = visibleByGroup[heading].orEmpty()
                 if (matches.isEmpty()) continue
                 found = true
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -170,28 +154,40 @@ fun ToolsScreen(open: (String) -> Unit) {
                             colors.tertiaryContainer to colors.onTertiaryContainer,
                         )
                         Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                            matches.forEachIndexed { index, (key, icon, route) ->
+                            matches.forEachIndexed { index, entry ->
                                 val accent = accents[index % accents.size]
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable { open(route) }
+                                        .clickable { open(entry.route()) }
                                         .padding(horizontal = 12.dp, vertical = 9.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     AppIconBadge(
-                                        icon = icon,
+                                        icon = entry.icon,
                                         size = 38.dp,
                                         containerColor = accent.first,
                                         contentColor = accent.second,
                                     )
                                     Spacer(Modifier.width(12.dp))
-                                    Text(
-                                        text = strings[key],
-                                        modifier = Modifier.weight(1f),
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        fontWeight = FontWeight.Medium,
-                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = entry.title(strings),
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (entry.anchor != null) {
+                                            Text(
+                                                text = entry.pageTitle(strings),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
                                     Icon(
                                         imageVector = Icons.Rounded.ChevronRight,
                                         contentDescription = null,
@@ -224,6 +220,7 @@ fun ToolsScreen(open: (String) -> Unit) {
 @Composable
 fun SettingsScreen(
     page: String,
+    focusAnchor: String? = null,
     onBack: () -> Unit,
     onOpenScripts: () -> Unit,
     onOpenRules: () -> Unit,
@@ -329,187 +326,243 @@ fun SettingsScreen(
         ) {
             // ----------------------------------------------------- general
             if (page == "settings.general") SectionCard {
-                Text(
-                    text = strings["settings.theme"],
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                ChoiceChips(
-                    options = listOf(
-                        "system" to strings["settings.themeSystem"],
-                        "light" to strings["settings.themeLight"],
-                        "dark" to strings["settings.themeDark"],
-                    ),
-                    selected = settings.darkMode,
-                    onSelect = { value -> update { it.copy(darkMode = value) } },
-                )
-                Text(
-                    text = strings["settings.language"],
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                ChoiceChips(
-                    options = listOf(
-                        "system" to strings["settings.langSystem"],
-                        "zh" to strings["settings.langZh"],
-                        "en" to strings["settings.langEn"],
-                    ),
-                    selected = settings.language,
-                    onSelect = { value -> update { it.copy(language = value) } },
-                )
+                SettingAnchor("general.theme", focusAnchor) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = strings["settings.theme"],
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        ChoiceChips(
+                            options = listOf(
+                                "system" to strings["settings.themeSystem"],
+                                "light" to strings["settings.themeLight"],
+                                "dark" to strings["settings.themeDark"],
+                            ),
+                            selected = settings.darkMode,
+                            onSelect = { value -> update { it.copy(darkMode = value) } },
+                        )
+                    }
+                }
+                SettingAnchor("general.language", focusAnchor) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = strings["settings.language"],
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        ChoiceChips(
+                            options = listOf(
+                                "system" to strings["settings.langSystem"],
+                                "zh" to strings["settings.langZh"],
+                                "en" to strings["settings.langEn"],
+                            ),
+                            selected = settings.language,
+                            onSelect = { value -> update { it.copy(language = value) } },
+                        )
+                    }
+                }
             }
 
             // ------------------------------------------------ application
             if (page == "settings.application") SectionCard {
-                SwitchRow(
-                    title = strings["settings.autoRun"],
-                    subtitle = strings["settings.autoRunDesc"],
-                    checked = settings.autoRun,
-                    onCheckedChange = { value -> update { it.copy(autoRun = value) } },
-                )
-                SwitchRow(
-                    title = strings["settings.silentLaunch"],
-                    subtitle = strings["settings.silentLaunchDesc"],
-                    checked = settings.silentLaunch,
-                    onCheckedChange = { value -> update { it.copy(silentLaunch = value) } },
-                )
-                SwitchRow(
-                    title = strings["settings.exclude"],
-                    subtitle = strings["settings.excludeDesc"],
-                    checked = settings.excludeFromVpn,
-                    onCheckedChange = { value -> update { it.copy(excludeFromVpn = value) } },
-                )
-                SwitchRow(
-                    title = strings["settings.lightMode"],
-                    subtitle = strings["settings.lightModeDesc"],
-                    checked = settings.lightMode,
-                    onCheckedChange = { value -> update { it.copy(lightMode = value) } },
-                )
-                Text(strings["settings.lightModeDelay"], style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                ChoiceChips(
-                    options = listOf(1, 3, 5, 10, 15, 30, 60).map { it.toString() to "$it ${strings["settings.minutes"]}" },
-                    selected = settings.lightModeDelayMinutes.toString(),
-                    onSelect = { value -> update { it.copy(lightModeDelayMinutes = value.toInt()) } },
-                )
-                SwitchRow(
-                    title = strings["settings.tabAnimation"],
-                    subtitle = strings["settings.tabAnimationDesc"],
-                    checked = settings.tabAnimation,
-                    onCheckedChange = { value -> update { it.copy(tabAnimation = value) } },
-                )
-                SwitchRow(
-                    title = strings["settings.autoCloseConnections"],
-                    subtitle = strings["settings.autoCloseConnectionsDesc"],
-                    checked = settings.closeConnections,
-                    onCheckedChange = { value -> update { it.copy(closeConnections = value) } },
-                )
-                SwitchRow(
-                    title = strings["settings.logcat"],
-                    subtitle = strings["settings.logcatDesc"],
-                    checked = settings.logcat,
-                    onCheckedChange = { value -> update { it.copy(logcat = value) } },
-                )
-                SwitchRow(
-                    title = strings["settings.onlyStatisticsProxy"],
-                    subtitle = strings["settings.onlyStatisticsProxyDesc"],
-                    checked = settings.onlyStatisticsProxy,
-                    onCheckedChange = { value -> update { it.copy(onlyStatisticsProxy = value) } },
-                )
-                SwitchRow(
-                    title = strings["settings.crashlytics"],
-                    subtitle = strings["settings.crashlyticsDesc"],
-                    checked = settings.crashlytics,
-                    onCheckedChange = { value -> update { it.copy(crashlytics = value) } },
-                )
-                SwitchRow(
-                    title = strings["settings.autoCheckUpdate"],
-                    subtitle = strings["settings.autoCheckUpdateDesc"],
-                    checked = settings.autoCheckUpdate,
-                    onCheckedChange = { value -> update { it.copy(autoCheckUpdate = value) } },
-                )
+                SettingAnchor("app.autoRun", focusAnchor) {
+                    SwitchRow(
+                        title = strings["settings.autoRun"],
+                        subtitle = strings["settings.autoRunDesc"],
+                        checked = settings.autoRun,
+                        onCheckedChange = { value -> update { it.copy(autoRun = value) } },
+                    )
+                }
+                SettingAnchor("app.silentLaunch", focusAnchor) {
+                    SwitchRow(
+                        title = strings["settings.silentLaunch"],
+                        subtitle = strings["settings.silentLaunchDesc"],
+                        checked = settings.silentLaunch,
+                        onCheckedChange = { value -> update { it.copy(silentLaunch = value) } },
+                    )
+                }
+                SettingAnchor("app.exclude", focusAnchor) {
+                    SwitchRow(
+                        title = strings["settings.exclude"],
+                        subtitle = strings["settings.excludeDesc"],
+                        checked = settings.excludeFromVpn,
+                        onCheckedChange = { value -> update { it.copy(excludeFromVpn = value) } },
+                    )
+                }
+                SettingAnchor("app.lightMode", focusAnchor) {
+                    SwitchRow(
+                        title = strings["settings.lightMode"],
+                        subtitle = strings["settings.lightModeDesc"],
+                        checked = settings.lightMode,
+                        onCheckedChange = { value -> update { it.copy(lightMode = value) } },
+                    )
+                }
+                SettingAnchor("app.lightModeDelay", focusAnchor) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(strings["settings.lightModeDelay"], style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        ChoiceChips(
+                            options = listOf(1, 3, 5, 10, 15, 30, 60).map { it.toString() to "$it ${strings["settings.minutes"]}" },
+                            selected = settings.lightModeDelayMinutes.toString(),
+                            onSelect = { value -> update { it.copy(lightModeDelayMinutes = value.toInt()) } },
+                        )
+                    }
+                }
+                SettingAnchor("app.tabAnimation", focusAnchor) {
+                    SwitchRow(
+                        title = strings["settings.tabAnimation"],
+                        subtitle = strings["settings.tabAnimationDesc"],
+                        checked = settings.tabAnimation,
+                        onCheckedChange = { value -> update { it.copy(tabAnimation = value) } },
+                    )
+                }
+                SettingAnchor("app.autoCloseConnections", focusAnchor) {
+                    SwitchRow(
+                        title = strings["settings.autoCloseConnections"],
+                        subtitle = strings["settings.autoCloseConnectionsDesc"],
+                        checked = settings.closeConnections,
+                        onCheckedChange = { value -> update { it.copy(closeConnections = value) } },
+                    )
+                }
+                SettingAnchor("app.logcat", focusAnchor) {
+                    SwitchRow(
+                        title = strings["settings.logcat"],
+                        subtitle = strings["settings.logcatDesc"],
+                        checked = settings.logcat,
+                        onCheckedChange = { value -> update { it.copy(logcat = value) } },
+                    )
+                }
+                SettingAnchor("app.onlyStatisticsProxy", focusAnchor) {
+                    SwitchRow(
+                        title = strings["settings.onlyStatisticsProxy"],
+                        subtitle = strings["settings.onlyStatisticsProxyDesc"],
+                        checked = settings.onlyStatisticsProxy,
+                        onCheckedChange = { value -> update { it.copy(onlyStatisticsProxy = value) } },
+                    )
+                }
+                SettingAnchor("app.crashlytics", focusAnchor) {
+                    SwitchRow(
+                        title = strings["settings.crashlytics"],
+                        subtitle = strings["settings.crashlyticsDesc"],
+                        checked = settings.crashlytics,
+                        onCheckedChange = { value -> update { it.copy(crashlytics = value) } },
+                    )
+                }
+                SettingAnchor("app.autoCheckUpdate", focusAnchor) {
+                    SwitchRow(
+                        title = strings["settings.autoCheckUpdate"],
+                        subtitle = strings["settings.autoCheckUpdateDesc"],
+                        checked = settings.autoCheckUpdate,
+                        onCheckedChange = { value -> update { it.copy(autoCheckUpdate = value) } },
+                    )
+                }
             }
 
             // ----------------------------------------------------- network
             if (page == "settings.network") SectionCard {
-                ClickRow(
-                    title = strings["settings.mixedPort"],
-                    subtitle = settings.mixedPort.toString(),
-                    onClick = { editingPort = true },
-                )
-                SwitchRow(
-                    title = strings["settings.allowLan"],
-                    subtitle = strings["settings.allowLanHint"],
-                    checked = settings.allowLan,
-                    onCheckedChange = { value ->
-                        update { it.copy(allowLan = value) }
-                        reloadCore()
-                    },
-                )
-                SwitchRow(
-                    title = strings["settings.ipv6"],
-                    checked = settings.ipv6,
-                    onCheckedChange = { value -> update { it.copy(ipv6 = value) } },
-                )
-                SwitchRow(
-                    title = strings["settings.systemProxy"],
-                    subtitle = strings["settings.systemProxyHint"],
-                    checked = settings.systemProxy,
-                    onCheckedChange = { value ->
-                        update { it.copy(systemProxy = value) }
-                        reloadCore()
-                    },
-                )
-                SwitchRow(
-                    title = strings["settings.allowBypass"],
-                    checked = settings.allowBypass,
-                    onCheckedChange = { value ->
-                        update { it.copy(allowBypass = value) }
-                        reloadCore()
-                    },
-                )
-                ClickRow(
-                    title = strings["settings.bypassDomain"],
-                    subtitle = strings.format("settings.bypassDomainCount", settings.bypassDomain.size),
-                    onClick = { editingBypass = true },
-                )
-                SwitchRow(
-                    title = strings["settings.dnsHijacking"],
-                    checked = settings.dnsHijacking,
-                    onCheckedChange = { value ->
-                        update { it.copy(dnsHijacking = value) }
-                        reloadCore()
-                    },
-                )
-                Text(
-                    text = strings["settings.stack"],
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                ChoiceChips(
-                    options = listOf(
-                        "mixed" to strings["settings.stackMixed"],
-                        "system" to strings["settings.stackSystem"],
-                        "gvisor" to strings["settings.stackGvisor"],
-                    ),
-                    selected = settings.stack,
-                    onSelect = { value -> update { it.copy(stack = value) } },
-                )
-                SwitchRow(
-                    title = strings["settings.onlyStatisticsProxy"],
-                    checked = settings.onlyStatisticsProxy,
-                    onCheckedChange = { value -> update { it.copy(onlyStatisticsProxy = value) } },
-                )
-                ClickRow(
-                    title = strings["settings.testUrl"],
-                    subtitle = settings.testUrl,
-                    onClick = { editingTestUrl = true },
-                )
-                ClickRow(
-                    title = strings["settings.accessControl"],
-                    subtitle = accessControlSummary(settings, strings),
-                    onClick = onOpenAccessControl,
-                )
+                SettingAnchor("net.mixedPort", focusAnchor) {
+                    ClickRow(
+                        title = strings["settings.mixedPort"],
+                        subtitle = settings.mixedPort.toString(),
+                        onClick = { editingPort = true },
+                    )
+                }
+                SettingAnchor("net.allowLan", focusAnchor) {
+                    SwitchRow(
+                        title = strings["settings.allowLan"],
+                        subtitle = strings["settings.allowLanHint"],
+                        checked = settings.allowLan,
+                        onCheckedChange = { value ->
+                            update { it.copy(allowLan = value) }
+                            reloadCore()
+                        },
+                    )
+                }
+                SettingAnchor("net.ipv6", focusAnchor) {
+                    SwitchRow(
+                        title = strings["settings.ipv6"],
+                        checked = settings.ipv6,
+                        onCheckedChange = { value -> update { it.copy(ipv6 = value) } },
+                    )
+                }
+                SettingAnchor("net.systemProxy", focusAnchor) {
+                    SwitchRow(
+                        title = strings["settings.systemProxy"],
+                        subtitle = strings["settings.systemProxyHint"],
+                        checked = settings.systemProxy,
+                        onCheckedChange = { value ->
+                            update { it.copy(systemProxy = value) }
+                            reloadCore()
+                        },
+                    )
+                }
+                SettingAnchor("net.allowBypass", focusAnchor) {
+                    SwitchRow(
+                        title = strings["settings.allowBypass"],
+                        checked = settings.allowBypass,
+                        onCheckedChange = { value ->
+                            update { it.copy(allowBypass = value) }
+                            reloadCore()
+                        },
+                    )
+                }
+                SettingAnchor("net.bypassDomain", focusAnchor) {
+                    ClickRow(
+                        title = strings["settings.bypassDomain"],
+                        subtitle = strings.format("settings.bypassDomainCount", settings.bypassDomain.size),
+                        onClick = { editingBypass = true },
+                    )
+                }
+                SettingAnchor("net.dnsHijacking", focusAnchor) {
+                    SwitchRow(
+                        title = strings["settings.dnsHijacking"],
+                        checked = settings.dnsHijacking,
+                        onCheckedChange = { value ->
+                            update { it.copy(dnsHijacking = value) }
+                            reloadCore()
+                        },
+                    )
+                }
+                SettingAnchor("net.stack", focusAnchor) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = strings["settings.stack"],
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        ChoiceChips(
+                            options = listOf(
+                                "mixed" to strings["settings.stackMixed"],
+                                "system" to strings["settings.stackSystem"],
+                                "gvisor" to strings["settings.stackGvisor"],
+                            ),
+                            selected = settings.stack,
+                            onSelect = { value -> update { it.copy(stack = value) } },
+                        )
+                    }
+                }
+                SettingAnchor("net.onlyStatisticsProxy", focusAnchor) {
+                    SwitchRow(
+                        title = strings["settings.onlyStatisticsProxy"],
+                        checked = settings.onlyStatisticsProxy,
+                        onCheckedChange = { value -> update { it.copy(onlyStatisticsProxy = value) } },
+                    )
+                }
+                SettingAnchor("net.testUrl", focusAnchor) {
+                    ClickRow(
+                        title = strings["settings.testUrl"],
+                        subtitle = settings.testUrl,
+                        onClick = { editingTestUrl = true },
+                    )
+                }
+                SettingAnchor("net.accessControl", focusAnchor) {
+                    ClickRow(
+                        title = strings["settings.accessControl"],
+                        subtitle = accessControlSummary(settings, strings),
+                        onClick = onOpenAccessControl,
+                    )
+                }
                 Text(
                     text = strings["settings.networkHint"],
                     style = MaterialTheme.typography.bodySmall,
@@ -519,163 +572,195 @@ fun SettingsScreen(
 
             // ----------------------------------------------------- core config
             if (page == "settings.core") SectionCard {
-                ClickRow(title = strings["settings.customUserAgent"], subtitle = settings.effectiveUserAgent(), onClick = { editingUserAgent = true })
-                Text(
-                    text = strings["settings.logLevel"],
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                ChoiceChips(
-                    options = listOf(
-                        "debug" to "debug",
-                        "info" to "info",
-                        "warning" to "warning",
-                        "error" to "error",
-                        "silent" to "silent",
-                    ),
-                    selected = settings.logLevel,
-                    onSelect = { value ->
-                        update { it.copy(logLevel = value) }
-                        reloadCore()
-                    },
-                )
-                SwitchRow(
-                    title = strings["settings.unifiedDelay"],
-                    subtitle = strings["settings.unifiedDelayHint"],
-                    checked = settings.unifiedDelay,
-                    onCheckedChange = { value ->
-                        update { it.copy(unifiedDelay = value) }
-                        reloadCore()
-                    },
-                )
-                SwitchRow(
-                    title = strings["settings.tcpConcurrent"],
-                    subtitle = strings["settings.tcpConcurrentHint"],
-                    checked = settings.tcpConcurrent,
-                    onCheckedChange = { value ->
-                        update { it.copy(tcpConcurrent = value) }
-                        reloadCore()
-                    },
-                )
-                ClickRow(
-                    title = strings["settings.dnsSettings"],
-                    subtitle = if (settings.overrideDns) strings["common.enabled"] else strings["dns.notApplied"],
-                    onClick = onOpenDns,
-                )
-                ClickRow(
-                    title = strings["settings.customHosts"],
-                    subtitle = if (settings.customHosts.isBlank()) {
-                        strings["settings.customHostsNone"]
-                    } else {
-                        strings.format(
-                            "settings.customHostsLines",
-                            settings.customHosts.lineSequence().count { it.isNotBlank() },
+                SettingAnchor("core.userAgent", focusAnchor) {
+                    ClickRow(title = strings["settings.customUserAgent"], subtitle = settings.effectiveUserAgent(), onClick = { editingUserAgent = true })
+                }
+                SettingAnchor("core.logLevel", focusAnchor) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = strings["settings.logLevel"],
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    },
-                    onClick = { editingHosts = true },
-                )
+                        ChoiceChips(
+                            options = listOf(
+                                "debug" to "debug",
+                                "info" to "info",
+                                "warning" to "warning",
+                                "error" to "error",
+                                "silent" to "silent",
+                            ),
+                            selected = settings.logLevel,
+                            onSelect = { value ->
+                                update { it.copy(logLevel = value) }
+                                reloadCore()
+                            },
+                        )
+                    }
+                }
+                SettingAnchor("core.unifiedDelay", focusAnchor) {
+                    SwitchRow(
+                        title = strings["settings.unifiedDelay"],
+                        subtitle = strings["settings.unifiedDelayHint"],
+                        checked = settings.unifiedDelay,
+                        onCheckedChange = { value ->
+                            update { it.copy(unifiedDelay = value) }
+                            reloadCore()
+                        },
+                    )
+                }
+                SettingAnchor("core.tcpConcurrent", focusAnchor) {
+                    SwitchRow(
+                        title = strings["settings.tcpConcurrent"],
+                        subtitle = strings["settings.tcpConcurrentHint"],
+                        checked = settings.tcpConcurrent,
+                        onCheckedChange = { value ->
+                            update { it.copy(tcpConcurrent = value) }
+                            reloadCore()
+                        },
+                    )
+                }
+                SettingAnchor("core.dnsSettings", focusAnchor) {
+                    ClickRow(
+                        title = strings["settings.dnsSettings"],
+                        subtitle = if (settings.overrideDns) strings["common.enabled"] else strings["dns.notApplied"],
+                        onClick = onOpenDns,
+                    )
+                }
+                SettingAnchor("core.customHosts", focusAnchor) {
+                    ClickRow(
+                        title = strings["settings.customHosts"],
+                        subtitle = if (settings.customHosts.isBlank()) {
+                            strings["settings.customHostsNone"]
+                        } else {
+                            strings.format(
+                                "settings.customHostsLines",
+                                settings.customHosts.lineSequence().count { it.isNotBlank() },
+                            )
+                        },
+                        onClick = { editingHosts = true },
+                    )
+                }
             }
 
             // ----------------------------------------------------- overrides
             if (page == "settings.advanced") SectionCard {
-                ClickRow(
-                    title = strings["settings.scripts"],
-                    subtitle = strings["settings.scriptsHint"],
-                    onClick = onOpenScripts,
-                )
-                ClickRow(
-                    title = strings["settings.rules"],
-                    subtitle = strings["settings.rulesHint"],
-                    onClick = onOpenRules,
-                )
-                ClickRow(
-                    title = strings["settings.providers"],
-                    subtitle = strings["settings.providersHint"],
-                    onClick = onOpenProviders,
-                )
+                SettingAnchor("advanced.scripts", focusAnchor) {
+                    ClickRow(
+                        title = strings["settings.scripts"],
+                        subtitle = strings["settings.scriptsHint"],
+                        onClick = onOpenScripts,
+                    )
+                }
+                SettingAnchor("advanced.rules", focusAnchor) {
+                    ClickRow(
+                        title = strings["settings.rules"],
+                        subtitle = strings["settings.rulesHint"],
+                        onClick = onOpenRules,
+                    )
+                }
+                SettingAnchor("advanced.providers", focusAnchor) {
+                    ClickRow(
+                        title = strings["settings.providers"],
+                        subtitle = strings["settings.providersHint"],
+                        onClick = onOpenProviders,
+                    )
+                }
             }
 
             // ----------------------------------------------------- GEO / resources
             if (page == "settings.geo") {
                 val geoLocked = geoStatus.busy
                 SectionCard(title = strings["geo.options"]) {
-                    SwitchRow(
-                        title = strings["geo.autoUpdate"],
-                        checked = settings.geoAutoUpdate,
-                        onCheckedChange = { value ->
-                            update { it.copy(geoAutoUpdate = value) }
-                            reloadCore()
-                        },
-                    )
-                    ClickRow(
-                        title = strings["geo.mirrorPreset"],
-                        subtitle = strings["geo.mirrorPresetDesc"],
-                        leading = { Icon(Icons.Rounded.Public, contentDescription = null) },
-                        trailing = {
-                            Text(
-                                text = geoPreset?.name ?: strings["geo.custom"],
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        },
-                        onClick = { editingGeoMirror = true },
-                    )
-                    ClickRow(
-                        title = strings["geo.autoUpdateInterval"],
-                        trailing = {
-                            Text(
-                                text = strings.format("geo.hoursCount", settings.geoAutoUpdateInterval),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        },
-                        onClick = { editingGeoInterval = true },
-                    )
-                    SwitchRow(
-                        title = strings["geo.geodataLoader"],
-                        subtitle = strings["geo.geodataLoaderDesc"],
-                        checked = settings.geodataLoader == "memconservative",
-                        onCheckedChange = { value ->
-                            update { it.copy(geodataLoader = if (value) "memconservative" else "standard") }
-                            reloadCore()
-                        },
-                    )
+                    SettingAnchor("geo.autoUpdate", focusAnchor) {
+                        SwitchRow(
+                            title = strings["geo.autoUpdate"],
+                            checked = settings.geoAutoUpdate,
+                            onCheckedChange = { value ->
+                                update { it.copy(geoAutoUpdate = value) }
+                                reloadCore()
+                            },
+                        )
+                    }
+                    SettingAnchor("geo.mirrorPreset", focusAnchor) {
+                        ClickRow(
+                            title = strings["geo.mirrorPreset"],
+                            subtitle = strings["geo.mirrorPresetDesc"],
+                            leading = { Icon(Icons.Rounded.Public, contentDescription = null) },
+                            trailing = {
+                                Text(
+                                    text = geoPreset?.name ?: strings["geo.custom"],
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            },
+                            onClick = { editingGeoMirror = true },
+                        )
+                    }
+                    SettingAnchor("geo.autoUpdateInterval", focusAnchor) {
+                        ClickRow(
+                            title = strings["geo.autoUpdateInterval"],
+                            trailing = {
+                                Text(
+                                    text = strings.format("geo.hoursCount", settings.geoAutoUpdateInterval),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            },
+                            onClick = { editingGeoInterval = true },
+                        )
+                    }
+                    SettingAnchor("geo.geodataLoader", focusAnchor) {
+                        SwitchRow(
+                            title = strings["geo.geodataLoader"],
+                            subtitle = strings["geo.geodataLoaderDesc"],
+                            checked = settings.geodataLoader == "memconservative",
+                            onCheckedChange = { value ->
+                                update { it.copy(geodataLoader = if (value) "memconservative" else "standard") }
+                                reloadCore()
+                            },
+                        )
+                    }
                 }
                 SectionCard(title = strings["geo.resources"]) {
-                    ClickRow(
-                        title = strings["geo.updateAll"],
-                        leading = {
-                            if (geoStatus.updatingAll) {
-                                CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-                            } else {
-                                Icon(Icons.Rounded.Sync, contentDescription = null)
-                            }
-                        },
-                        enabled = !geoLocked,
-                        onClick = {
-                            scope.launch {
-                                repository.geo.updateAll { event ->
-                                    repository.postMessage(geoEventMessage(strings, event))
-                                }
-                            }
-                        },
-                    )
-                    for (resource in GeoResource.entries) {
-                        GeoResourceItem(
-                            resource = resource,
-                            url = settings.geoUrl(resource),
-                            file = geoStatus.files[resource] ?: GeoFileInfo(),
-                            updating = resource in geoStatus.updating,
-                            enabled = !geoLocked,
-                            onEdit = { editingGeoUrl = resource },
-                            onSync = {
-                                scope.launch {
-                                    val event = repository.geo.update(resource)
-                                    repository.postMessage(geoEventMessage(strings, event))
+                    SettingAnchor("geo.updateAll", focusAnchor) {
+                        ClickRow(
+                            title = strings["geo.updateAll"],
+                            leading = {
+                                if (geoStatus.updatingAll) {
+                                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Rounded.Sync, contentDescription = null)
                                 }
                             },
-                            strings = strings,
+                            enabled = !geoLocked,
+                            onClick = {
+                                scope.launch {
+                                    repository.geo.updateAll { event ->
+                                        repository.postMessage(geoEventMessage(strings, event))
+                                    }
+                                }
+                            },
                         )
+                    }
+                    for (resource in GeoResource.entries) {
+                        SettingAnchor("geo.resource.${resource.name}", focusAnchor) {
+                            GeoResourceItem(
+                                resource = resource,
+                                url = settings.geoUrl(resource),
+                                file = geoStatus.files[resource] ?: GeoFileInfo(),
+                                updating = resource in geoStatus.updating,
+                                enabled = !geoLocked,
+                                onEdit = { editingGeoUrl = resource },
+                                onSync = {
+                                    scope.launch {
+                                        val event = repository.geo.update(resource)
+                                        repository.postMessage(geoEventMessage(strings, event))
+                                    }
+                                },
+                                strings = strings,
+                            )
+                        }
                     }
                 }
             }
@@ -695,126 +780,140 @@ fun SettingsScreen(
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            scope.launch {
-                                repository.createLocalBackup()
-                                    .onSuccess { repository.postMessage(it); hasLocalBackup = repository.hasLocalBackup() }
-                                    .onFailure { repository.postMessage(strings.format("settings.saveFailed", it.message ?: "error")) }
-                            }
-                        },
-                    ) { Text(strings["settings.localBackupSave"]) }
-                    OutlinedButton(
-                        modifier = Modifier.weight(1f),
-                        enabled = hasLocalBackup && !restoring,
-                        onClick = {
-                            restoring = true
-                            scope.launch {
-                                repository.restoreLocalBackup()
-                                    .onSuccess {
-                                        repository.postMessage(it.ifBlank { strings["msg.backupRestored"] })
-                                        canUndo = repository.hasUndoBackup()
-                                        controller.reloadConfig()
-                                    }
-                                    .onFailure { repository.postMessage(strings.format("settings.saveFailed", it.message ?: "error")) }
-                                restoring = false
-                            }
-                        },
-                    ) { Text(strings["settings.localBackupRestore"]) }
+                    SettingAnchor("backup.localBackupSave", focusAnchor, Modifier.weight(1f)) {
+                        OutlinedButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                scope.launch {
+                                    repository.createLocalBackup()
+                                        .onSuccess { repository.postMessage(it); hasLocalBackup = repository.hasLocalBackup() }
+                                        .onFailure { repository.postMessage(strings.format("settings.saveFailed", it.message ?: "error")) }
+                                }
+                            },
+                        ) { Text(strings["settings.localBackupSave"]) }
+                    }
+                    SettingAnchor("backup.localBackupRestore", focusAnchor, Modifier.weight(1f)) {
+                        OutlinedButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = hasLocalBackup && !restoring,
+                            onClick = {
+                                restoring = true
+                                scope.launch {
+                                    repository.restoreLocalBackup()
+                                        .onSuccess {
+                                            repository.postMessage(it.ifBlank { strings["msg.backupRestored"] })
+                                            canUndo = repository.hasUndoBackup()
+                                            controller.reloadConfig()
+                                        }
+                                        .onFailure { repository.postMessage(strings.format("settings.saveFailed", it.message ?: "error")) }
+                                    restoring = false
+                                }
+                            },
+                        ) { Text(strings["settings.localBackupRestore"]) }
+                    }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OutlinedButton(
-                        modifier = Modifier.weight(1f),
-                        enabled = !exporting,
-                        onClick = {
-                            exporting = true
-                            scope.launch {
-                                repository.createBackup()
-                                    .onSuccess { bytes ->
-                                        pendingBackup = bytes
-                                        runCatching {
-                                            exportLauncher.launch("lclash-backup-${System.currentTimeMillis()}.zip")
-                                        }.onFailure {
+                    SettingAnchor("backup.localBackup", focusAnchor, Modifier.weight(1f)) {
+                        OutlinedButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !exporting,
+                            onClick = {
+                                exporting = true
+                                scope.launch {
+                                    repository.createBackup()
+                                        .onSuccess { bytes ->
+                                            pendingBackup = bytes
+                                            runCatching {
+                                                exportLauncher.launch("lclash-backup-${System.currentTimeMillis()}.zip")
+                                            }.onFailure {
+                                                exporting = false
+                                                pendingBackup = null
+                                                repository.postMessage(
+                                                    strings.format("settings.saveFailed", it.message ?: "error"),
+                                                )
+                                            }
+                                        }
+                                        .onFailure {
                                             exporting = false
-                                            pendingBackup = null
                                             repository.postMessage(
                                                 strings.format("settings.saveFailed", it.message ?: "error"),
                                             )
                                         }
+                                }
+                            },
+                        ) {
+                            if (exporting) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            } else {
+                                Text(strings["settings.localBackup"])
+                            }
+                        }
+                    }
+                    SettingAnchor("backup.localRestore", focusAnchor, Modifier.weight(1f)) {
+                        OutlinedButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !restoring,
+                            onClick = { restoreLauncher.launch(arrayOf("application/zip", "application/json", "*/*")) },
+                        ) {
+                            if (restoring) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            } else {
+                                Text(strings["settings.localRestore"])
+                            }
+                        }
+                    }
+                }
+
+                SettingAnchor("backup.undoRestore", focusAnchor) {
+                    OutlinedButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = canUndo && !undoing,
+                        onClick = {
+                            undoing = true
+                            scope.launch {
+                                repository.undoLastRestore()
+                                    .onSuccess {
+                                        repository.postMessage(it)
+                                        canUndo = repository.hasUndoBackup()
+                                        controller.reloadConfig()
                                     }
                                     .onFailure {
-                                        exporting = false
                                         repository.postMessage(
                                             strings.format("settings.saveFailed", it.message ?: "error"),
                                         )
                                     }
+                                undoing = false
                             }
                         },
                     ) {
-                        if (exporting) {
+                        if (undoing) {
                             CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                         } else {
-                            Text(strings["settings.localBackup"])
-                        }
-                    }
-                    OutlinedButton(
-                        modifier = Modifier.weight(1f),
-                        enabled = !restoring,
-                        onClick = { restoreLauncher.launch(arrayOf("application/zip", "application/json", "*/*")) },
-                    ) {
-                        if (restoring) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                        } else {
-                            Text(strings["settings.localRestore"])
+                            Text(strings["settings.undoRestore"])
                         }
                     }
                 }
 
-                OutlinedButton(
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = canUndo && !undoing,
-                    onClick = {
-                        undoing = true
-                        scope.launch {
-                            repository.undoLastRestore()
-                                .onSuccess {
-                                    repository.postMessage(it)
-                                    canUndo = repository.hasUndoBackup()
-                                    controller.reloadConfig()
+                SettingAnchor("backup.webdavProfiles", focusAnchor) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(strings["settings.webdavProfiles"], style = MaterialTheme.typography.titleSmall)
+                        settings.webdavProfiles.forEach { profile ->
+                            Row(Modifier.fillMaxWidth().clickable { update { it.copy(selectedWebDavProfileId = profile.id) } }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(settings.selectedWebDavProfileId == profile.id, onClick = { update { it.copy(selectedWebDavProfileId = profile.id) } })
+                                Column(Modifier.weight(1f)) {
+                                    Text(profile.name, maxLines = 1)
+                                    Text(profile.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                                 }
-                                .onFailure {
-                                    repository.postMessage(
-                                        strings.format("settings.saveFailed", it.message ?: "error"),
-                                    )
-                                }
-                            undoing = false
+                                IconButton(onClick = { editingWebDav = profile }) { Icon(Icons.Rounded.Edit, strings["common.edit"]) }
+                                IconButton(onClick = { update { current ->
+                                    val rest = current.webdavProfiles - profile
+                                    current.copy(webdavProfiles = rest, selectedWebDavProfileId = if (current.selectedWebDavProfileId == profile.id) rest.firstOrNull()?.id.orEmpty() else current.selectedWebDavProfileId)
+                                } }) { Icon(Icons.Rounded.Delete, strings["common.delete"]) }
+                            }
                         }
-                    },
-                ) {
-                    if (undoing) {
-                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                    } else {
-                        Text(strings["settings.undoRestore"])
-                    }
-                }
-
-                Text(strings["settings.webdavProfiles"], style = MaterialTheme.typography.titleSmall)
-                settings.webdavProfiles.forEach { profile ->
-                    Row(Modifier.fillMaxWidth().clickable { update { it.copy(selectedWebDavProfileId = profile.id) } }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(settings.selectedWebDavProfileId == profile.id, onClick = { update { it.copy(selectedWebDavProfileId = profile.id) } })
-                        Column(Modifier.weight(1f)) {
-                            Text(profile.name, maxLines = 1)
-                            Text(profile.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                        }
-                        IconButton(onClick = { editingWebDav = profile }) { Icon(Icons.Rounded.Edit, strings["common.edit"]) }
-                        IconButton(onClick = { update { current ->
-                            val rest = current.webdavProfiles - profile
-                            current.copy(webdavProfiles = rest, selectedWebDavProfileId = if (current.selectedWebDavProfileId == profile.id) rest.firstOrNull()?.id.orEmpty() else current.selectedWebDavProfileId)
-                        } }) { Icon(Icons.Rounded.Delete, strings["common.delete"]) }
                     }
                 }
                 if (selectedWebDav != null) {
@@ -843,75 +942,81 @@ fun SettingsScreen(
                         }
                     }
                 }
-                OutlinedButton(onClick = { addingWebDav = true }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Rounded.Add, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(strings["settings.addWebdav"])
+                SettingAnchor("backup.addWebdav", focusAnchor) {
+                    OutlinedButton(onClick = { addingWebDav = true }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Rounded.Add, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings["settings.addWebdav"])
+                    }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OutlinedButton(
-                        modifier = Modifier.weight(1f),
-                        enabled = !webdavBusy,
-                        onClick = {
-                            val current = repository.settings.value
-                            val target = current.webdavProfiles.firstOrNull { it.id == current.selectedWebDavProfileId }
-                            if (target == null) {
-                                repository.postMessage(strings.format("settings.saveFailed", strings["common.url"]))
-                                return@OutlinedButton
+                    SettingAnchor("backup.backupWebdav", focusAnchor, Modifier.weight(1f)) {
+                        OutlinedButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !webdavBusy,
+                            onClick = {
+                                val current = repository.settings.value
+                                val target = current.webdavProfiles.firstOrNull { it.id == current.selectedWebDavProfileId }
+                                if (target == null) {
+                                    repository.postMessage(strings.format("settings.saveFailed", strings["common.url"]))
+                                    return@OutlinedButton
+                                }
+                                webdavBusy = true
+                                scope.launch {
+                                    repository.backupToWebDav(target)
+                                        .onSuccess { repository.postMessage(it) }
+                                        .onFailure {
+                                            repository.postMessage(
+                                                strings.format("settings.saveFailed", it.message ?: "error"),
+                                            )
+                                        }
+                                    webdavBusy = false
+                                }
+                            },
+                        ) {
+                            if (webdavBusy) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            } else {
+                                Text(strings["settings.backupWebdav"])
                             }
-                            webdavBusy = true
-                            scope.launch {
-                                repository.backupToWebDav(target)
-                                    .onSuccess { repository.postMessage(it) }
-                                    .onFailure {
-                                        repository.postMessage(
-                                            strings.format("settings.saveFailed", it.message ?: "error"),
-                                        )
-                                    }
-                                webdavBusy = false
-                            }
-                        },
-                    ) {
-                        if (webdavBusy) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                        } else {
-                            Text(strings["settings.backupWebdav"])
                         }
                     }
-                    OutlinedButton(
-                        modifier = Modifier.weight(1f),
-                        enabled = !webdavBusy,
-                        onClick = {
-                            val current = repository.settings.value
-                            val target = current.webdavProfiles.firstOrNull { it.id == current.selectedWebDavProfileId }
-                            if (target == null) {
-                                repository.postMessage(strings.format("settings.saveFailed", strings["common.url"]))
-                                return@OutlinedButton
+                    SettingAnchor("backup.restoreWebdav", focusAnchor, Modifier.weight(1f)) {
+                        OutlinedButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !webdavBusy,
+                            onClick = {
+                                val current = repository.settings.value
+                                val target = current.webdavProfiles.firstOrNull { it.id == current.selectedWebDavProfileId }
+                                if (target == null) {
+                                    repository.postMessage(strings.format("settings.saveFailed", strings["common.url"]))
+                                    return@OutlinedButton
+                                }
+                                webdavBusy = true
+                                scope.launch {
+                                    repository.restoreFromWebDav(target)
+                                        .onSuccess {
+                                            repository.postMessage(it.ifBlank { strings["msg.backupRestored"] })
+                                            canUndo = repository.hasUndoBackup()
+                                            controller.reloadConfig()
+                                        }
+                                        .onFailure {
+                                            repository.postMessage(
+                                                strings.format("settings.saveFailed", it.message ?: "error"),
+                                            )
+                                        }
+                                    webdavBusy = false
+                                }
+                            },
+                        ) {
+                            if (webdavBusy) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            } else {
+                                Text(strings["settings.restoreWebdav"])
                             }
-                            webdavBusy = true
-                            scope.launch {
-                                repository.restoreFromWebDav(target)
-                                    .onSuccess {
-                                        repository.postMessage(it.ifBlank { strings["msg.backupRestored"] })
-                                        canUndo = repository.hasUndoBackup()
-                                        controller.reloadConfig()
-                                    }
-                                    .onFailure {
-                                        repository.postMessage(
-                                            strings.format("settings.saveFailed", it.message ?: "error"),
-                                        )
-                                    }
-                                webdavBusy = false
-                            }
-                        },
-                    ) {
-                        if (webdavBusy) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                        } else {
-                            Text(strings["settings.restoreWebdav"])
                         }
                     }
                 }
@@ -941,26 +1046,34 @@ fun SettingsScreen(
 
             // ----------------------------------------------------- advanced
             if (page == "settings.advanced") SectionCard {
-                ClickRow(
-                    title = strings["settings.reloadCore"],
-                    subtitle = strings["settings.reloadCoreHint"],
-                    onClick = {
-                        scope.launch {
-                            if (controller.reloadConfig()) repository.postMessage(strings["settings.reloaded"])
-                        }
-                    },
-                )
-                ClickRow(
-                    title = strings["settings.logs"],
-                    subtitle = strings["settings.logsHint"],
-                    onClick = onOpenLogs,
-                )
+                SettingAnchor("advanced.reloadCore", focusAnchor) {
+                    ClickRow(
+                        title = strings["settings.reloadCore"],
+                        subtitle = strings["settings.reloadCoreHint"],
+                        onClick = {
+                            scope.launch {
+                                if (controller.reloadConfig()) repository.postMessage(strings["settings.reloaded"])
+                            }
+                        },
+                    )
+                }
+                SettingAnchor("advanced.logs", focusAnchor) {
+                    ClickRow(
+                        title = strings["settings.logs"],
+                        subtitle = strings["settings.logsHint"],
+                        onClick = onOpenLogs,
+                    )
+                }
             }
 
             // ----------------------------------------------------- about
             if (page == "settings.about") SectionCard {
-                LabeledValue(strings["settings.version"], BuildConfig.VERSION_NAME)
-                LabeledValue(strings["settings.coreArch"], "arm64-v8a · mihomo")
+                SettingAnchor("about.version", focusAnchor) {
+                    LabeledValue(strings["settings.version"], BuildConfig.VERSION_NAME)
+                }
+                SettingAnchor("about.coreArch", focusAnchor) {
+                    LabeledValue(strings["settings.coreArch"], "arm64-v8a · mihomo")
+                }
             }
         }
     }

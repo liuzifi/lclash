@@ -95,6 +95,7 @@ import com.lclash.app.ui.LocalStrings
 import com.lclash.app.ui.components.AppModalBottomSheet
 import com.lclash.app.ui.components.ScreenHeader
 import com.lclash.app.ui.components.SectionCard
+import com.lclash.app.ui.components.SettingAnchor
 import com.lclash.app.ui.components.SwitchRow
 import com.lclash.service.AccessControlMode
 import kotlinx.coroutines.Dispatchers
@@ -200,7 +201,7 @@ private fun isChinaApp(app: InstalledApp): Boolean {
 }
 
 @Composable
-fun AccessControlScreen(onBack: () -> Unit) {
+fun AccessControlScreen(onBack: () -> Unit, focusAnchor: String? = null) {
     val strings = LocalStrings.current
     val context = LocalContext.current
     val repository = AppGraph.repository
@@ -212,7 +213,7 @@ fun AccessControlScreen(onBack: () -> Unit) {
     var searching by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var actionMenu by remember { mutableStateOf(false) }
-    var showPanel by remember { mutableStateOf(false) }
+    var showPanel by remember { mutableStateOf(focusAnchor?.startsWith("access.") == true) }
     var showLeaveConfirm by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf(settings.toAccessDraft()) }
     var pinnedList by remember { mutableStateOf<Set<String>?>(draft.currentList.toSet()) }
@@ -568,6 +569,7 @@ fun AccessControlScreen(onBack: () -> Unit) {
         ) {
             AccessControlPanel(
                 draft = draft,
+                focusAnchor = focusAnchor,
                 onDraftChange = { draft = it },
                 onModeChange = ::changeMode,
             )
@@ -659,6 +661,7 @@ private fun PackageRow(
 @Composable
 private fun AccessControlPanel(
     draft: AccessDraft,
+    focusAnchor: String?,
     onDraftChange: (AccessDraft) -> Unit,
     onModeChange: (AccessControlMode) -> Unit,
 ) {
@@ -679,42 +682,48 @@ private fun AccessControlPanel(
         )
 
         SectionCard {
-            SwitchRow(
-                title = strings["access.enable"],
-                subtitle = strings["access.enableDesc"],
-                checked = draft.enable,
-                onCheckedChange = { onDraftChange(draft.copy(enable = it)) },
-            )
+            SettingAnchor("access.enable", focusAnchor) {
+                SwitchRow(
+                    title = strings["access.enable"],
+                    subtitle = strings["access.enableDesc"],
+                    checked = draft.enable,
+                    onCheckedChange = { onDraftChange(draft.copy(enable = it)) },
+                )
+            }
         }
 
         SectionCard {
-            Text(
-                text = strings["access.mode"],
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilterChip(
-                    selected = draft.mode == AccessControlMode.ACCEPT_SELECTED,
-                    onClick = { onModeChange(AccessControlMode.ACCEPT_SELECTED) },
-                    label = { Text(strings["access.whitelist"]) },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.Adjust, contentDescription = null, modifier = Modifier.size(18.dp))
-                    },
-                )
-                FilterChip(
-                    selected = draft.mode == AccessControlMode.REJECT_SELECTED,
-                    onClick = { onModeChange(AccessControlMode.REJECT_SELECTED) },
-                    label = { Text(strings["access.blacklist"]) },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.Block, contentDescription = null, modifier = Modifier.size(18.dp))
-                    },
-                )
+            SettingAnchor("access.mode", focusAnchor) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = strings["access.mode"],
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChip(
+                            selected = draft.mode == AccessControlMode.ACCEPT_SELECTED,
+                            onClick = { onModeChange(AccessControlMode.ACCEPT_SELECTED) },
+                            label = { Text(strings["access.whitelist"]) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Adjust, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                        )
+                        FilterChip(
+                            selected = draft.mode == AccessControlMode.REJECT_SELECTED,
+                            onClick = { onModeChange(AccessControlMode.REJECT_SELECTED) },
+                            label = { Text(strings["access.blacklist"]) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Block, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                        )
+                    }
+                }
             }
             Text(
                 text = if (draft.mode == AccessControlMode.ACCEPT_SELECTED) {
@@ -728,41 +737,45 @@ private fun AccessControlPanel(
         }
 
         SectionCard {
-            Text(
-                text = strings["access.sort"],
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilterChip(
-                    selected = draft.sort == ACCESS_SORT_NONE,
-                    onClick = { onDraftChange(draft.copy(sort = ACCESS_SORT_NONE)) },
-                    label = { Text(strings["access.sortDefault"]) },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.Sort, contentDescription = null, modifier = Modifier.size(18.dp))
-                    },
-                )
-                FilterChip(
-                    selected = draft.sort == ACCESS_SORT_NAME,
-                    onClick = { onDraftChange(draft.copy(sort = ACCESS_SORT_NAME)) },
-                    label = { Text(strings["access.sortName"]) },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.SortByAlpha, contentDescription = null, modifier = Modifier.size(18.dp))
-                    },
-                )
-                FilterChip(
-                    selected = draft.sort == ACCESS_SORT_TIME,
-                    onClick = { onDraftChange(draft.copy(sort = ACCESS_SORT_TIME)) },
-                    label = { Text(strings["access.sortTime"]) },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.Timeline, contentDescription = null, modifier = Modifier.size(18.dp))
-                    },
-                )
+            SettingAnchor("access.sort", focusAnchor) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = strings["access.sort"],
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChip(
+                            selected = draft.sort == ACCESS_SORT_NONE,
+                            onClick = { onDraftChange(draft.copy(sort = ACCESS_SORT_NONE)) },
+                            label = { Text(strings["access.sortDefault"]) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Sort, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                        )
+                        FilterChip(
+                            selected = draft.sort == ACCESS_SORT_NAME,
+                            onClick = { onDraftChange(draft.copy(sort = ACCESS_SORT_NAME)) },
+                            label = { Text(strings["access.sortName"]) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.SortByAlpha, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                        )
+                        FilterChip(
+                            selected = draft.sort == ACCESS_SORT_TIME,
+                            onClick = { onDraftChange(draft.copy(sort = ACCESS_SORT_TIME)) },
+                            label = { Text(strings["access.sortTime"]) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Timeline, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                        )
+                    }
+                }
             }
         }
 
@@ -772,18 +785,22 @@ private fun AccessControlPanel(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            SwitchRow(
-                title = strings["access.systemApp"],
-                subtitle = strings["access.systemAppDesc"],
-                checked = !draft.isFilterSystemApp,
-                onCheckedChange = { onDraftChange(draft.copy(isFilterSystemApp = !it)) },
-            )
-            SwitchRow(
-                title = strings["access.noNetworkApp"],
-                subtitle = strings["access.noNetworkAppDesc"],
-                checked = !draft.isFilterNonInternetApp,
-                onCheckedChange = { onDraftChange(draft.copy(isFilterNonInternetApp = !it)) },
-            )
+            SettingAnchor("access.systemApp", focusAnchor) {
+                SwitchRow(
+                    title = strings["access.systemApp"],
+                    subtitle = strings["access.systemAppDesc"],
+                    checked = !draft.isFilterSystemApp,
+                    onCheckedChange = { onDraftChange(draft.copy(isFilterSystemApp = !it)) },
+                )
+            }
+            SettingAnchor("access.noNetworkApp", focusAnchor) {
+                SwitchRow(
+                    title = strings["access.noNetworkApp"],
+                    subtitle = strings["access.noNetworkAppDesc"],
+                    checked = !draft.isFilterNonInternetApp,
+                    onCheckedChange = { onDraftChange(draft.copy(isFilterNonInternetApp = !it)) },
+                )
+            }
         }
     }
 }

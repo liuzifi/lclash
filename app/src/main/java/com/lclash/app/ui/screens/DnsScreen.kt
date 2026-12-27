@@ -34,12 +34,13 @@ import com.lclash.app.ui.LocalStrings
 import com.lclash.app.ui.components.ClickRow
 import com.lclash.app.ui.components.ScreenHeader
 import com.lclash.app.ui.components.SectionCard
+import com.lclash.app.ui.components.SettingAnchor
 import com.lclash.app.ui.components.SwitchRow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-fun DnsScreen(onBack: () -> Unit) {
+fun DnsScreen(onBack: () -> Unit, focusAnchor: String? = null) {
     val strings = LocalStrings.current
     val repository = AppGraph.repository
     val controller = AppGraph.controller
@@ -85,12 +86,14 @@ fun DnsScreen(onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             SectionCard(title = strings["dns.override"]) {
-                SwitchRow(
-                    title = strings["dns.override"],
-                    subtitle = strings["dns.overrideHint"],
-                    checked = settings.overrideDns,
-                    onCheckedChange = { value -> update { it.copy(overrideDns = value) } },
-                )
+                SettingAnchor("dns.override", focusAnchor) {
+                    SwitchRow(
+                        title = strings["dns.override"],
+                        subtitle = strings["dns.overrideHint"],
+                        checked = settings.overrideDns,
+                        onCheckedChange = { value -> update { it.copy(overrideDns = value) } },
+                    )
+                }
                 if (!settings.overrideDns) {
                     Text(
                         text = strings["dns.notApplied"],
@@ -101,62 +104,80 @@ fun DnsScreen(onBack: () -> Unit) {
             }
 
             SectionCard(title = strings["dns.general"]) {
-                SwitchRow(
-                    title = strings["dns.enable"],
-                    subtitle = strings["dns.enableHint"],
-                    checked = settings.dnsEnable,
-                    onCheckedChange = { value -> update { it.copy(dnsEnable = value) } },
-                )
-                SwitchRow(
-                    title = strings["dns.ipv6"],
-                    checked = settings.dnsIpv6,
-                    onCheckedChange = { value -> update { it.copy(dnsIpv6 = value) } },
-                )
-                SwitchRow(
-                    title = strings["dns.preferH3"],
-                    checked = settings.dnsPreferH3,
-                    onCheckedChange = { value -> update { it.copy(dnsPreferH3 = value) } },
-                )
-                SwitchRow(
-                    title = strings["dns.useHosts"],
-                    checked = settings.dnsUseHosts,
-                    onCheckedChange = { value -> update { it.copy(dnsUseHosts = value) } },
-                )
-                SwitchRow(
-                    title = strings["dns.useSystemHosts"],
-                    checked = settings.dnsUseSystemHosts,
-                    onCheckedChange = { value -> update { it.copy(dnsUseSystemHosts = value) } },
-                )
-                SwitchRow(
-                    title = strings["dns.respectRules"],
-                    subtitle = strings["dns.respectRulesHint"],
-                    checked = settings.dnsRespectRules,
-                    onCheckedChange = { value -> update { it.copy(dnsRespectRules = value) } },
-                )
-                Text(
-                    text = strings["dns.mode"],
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    listOf("fake-ip" to strings["dns.modeFakeIp"], "redir-host" to strings["dns.modeRedirHost"]).forEach { (value, label) ->
-                        FilterChip(
-                            selected = settings.dnsEnhancedMode == value,
-                            onClick = { update { it.copy(dnsEnhancedMode = value) } },
-                            label = { Text(label) },
+                SettingAnchor("dns.enable", focusAnchor) {
+                    SwitchRow(
+                        title = strings["dns.enable"],
+                        subtitle = strings["dns.enableHint"],
+                        checked = settings.dnsEnable,
+                        onCheckedChange = { value -> update { it.copy(dnsEnable = value) } },
+                    )
+                }
+                SettingAnchor("dns.ipv6", focusAnchor) {
+                    SwitchRow(
+                        title = strings["dns.ipv6"],
+                        checked = settings.dnsIpv6,
+                        onCheckedChange = { value -> update { it.copy(dnsIpv6 = value) } },
+                    )
+                }
+                SettingAnchor("dns.preferH3", focusAnchor) {
+                    SwitchRow(
+                        title = strings["dns.preferH3"],
+                        checked = settings.dnsPreferH3,
+                        onCheckedChange = { value -> update { it.copy(dnsPreferH3 = value) } },
+                    )
+                }
+                SettingAnchor("dns.useHosts", focusAnchor) {
+                    SwitchRow(
+                        title = strings["dns.useHosts"],
+                        checked = settings.dnsUseHosts,
+                        onCheckedChange = { value -> update { it.copy(dnsUseHosts = value) } },
+                    )
+                }
+                SettingAnchor("dns.useSystemHosts", focusAnchor) {
+                    SwitchRow(
+                        title = strings["dns.useSystemHosts"],
+                        checked = settings.dnsUseSystemHosts,
+                        onCheckedChange = { value -> update { it.copy(dnsUseSystemHosts = value) } },
+                    )
+                }
+                SettingAnchor("dns.respectRules", focusAnchor) {
+                    SwitchRow(
+                        title = strings["dns.respectRules"],
+                        subtitle = strings["dns.respectRulesHint"],
+                        checked = settings.dnsRespectRules,
+                        onCheckedChange = { value -> update { it.copy(dnsRespectRules = value) } },
+                    )
+                }
+                SettingAnchor("dns.mode", focusAnchor) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = strings["dns.mode"],
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf("fake-ip" to strings["dns.modeFakeIp"], "redir-host" to strings["dns.modeRedirHost"]).forEach { (value, label) ->
+                                FilterChip(
+                                    selected = settings.dnsEnhancedMode == value,
+                                    onClick = { update { it.copy(dnsEnhancedMode = value) } },
+                                    label = { Text(label) },
+                                )
+                            }
+                        }
                     }
                 }
-                ClickRow(
-                    title = strings["dns.fakeIpRange"],
-                    subtitle = settings.dnsFakeIpRange,
-                    onClick = { editingFakeIpRange = true },
-                )
+                SettingAnchor("dns.fakeIpRange", focusAnchor) {
+                    ClickRow(
+                        title = strings["dns.fakeIpRange"],
+                        subtitle = settings.dnsFakeIpRange,
+                        onClick = { editingFakeIpRange = true },
+                    )
+                }
             }
 
             SectionCard(title = strings["dns.nameservers"]) {
@@ -165,51 +186,65 @@ fun DnsScreen(onBack: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                LinesField(
-                    label = strings["dns.nameserver"],
-                    value = settings.dnsNameserver,
-                    onValueChange = { value -> update(reload = false) { it.copy(dnsNameserver = value) } },
-                )
-                LinesField(
-                    label = strings["dns.defaultNameserver"],
-                    value = settings.dnsDefaultNameserver,
-                    onValueChange = { value -> update(reload = false) { it.copy(dnsDefaultNameserver = value) } },
-                )
-                LinesField(
-                    label = strings["dns.fallback"],
-                    value = settings.dnsFallback,
-                    onValueChange = { value -> update(reload = false) { it.copy(dnsFallback = value) } },
-                )
-                LinesField(
-                    label = strings["dns.proxyServerNameserver"],
-                    value = settings.dnsProxyServerNameserver,
-                    onValueChange = { value -> update(reload = false) { it.copy(dnsProxyServerNameserver = value) } },
-                )
-                LinesField(
-                    label = strings["dns.fakeIpFilter"],
-                    value = settings.dnsFakeIpFilter,
-                    onValueChange = { value -> update(reload = false) { it.copy(dnsFakeIpFilter = value) } },
-                )
+                SettingAnchor("dns.nameserver", focusAnchor) {
+                    LinesField(
+                        label = strings["dns.nameserver"],
+                        value = settings.dnsNameserver,
+                        onValueChange = { value -> update(reload = false) { it.copy(dnsNameserver = value) } },
+                    )
+                }
+                SettingAnchor("dns.defaultNameserver", focusAnchor) {
+                    LinesField(
+                        label = strings["dns.defaultNameserver"],
+                        value = settings.dnsDefaultNameserver,
+                        onValueChange = { value -> update(reload = false) { it.copy(dnsDefaultNameserver = value) } },
+                    )
+                }
+                SettingAnchor("dns.fallback", focusAnchor) {
+                    LinesField(
+                        label = strings["dns.fallback"],
+                        value = settings.dnsFallback,
+                        onValueChange = { value -> update(reload = false) { it.copy(dnsFallback = value) } },
+                    )
+                }
+                SettingAnchor("dns.proxyServerNameserver", focusAnchor) {
+                    LinesField(
+                        label = strings["dns.proxyServerNameserver"],
+                        value = settings.dnsProxyServerNameserver,
+                        onValueChange = { value -> update(reload = false) { it.copy(dnsProxyServerNameserver = value) } },
+                    )
+                }
+                SettingAnchor("dns.fakeIpFilter", focusAnchor) {
+                    LinesField(
+                        label = strings["dns.fakeIpFilter"],
+                        value = settings.dnsFakeIpFilter,
+                        onValueChange = { value -> update(reload = false) { it.copy(dnsFakeIpFilter = value) } },
+                    )
+                }
             }
 
             SectionCard(title = strings["dns.systemDns"]) {
-                SwitchRow(
-                    title = strings["dns.appendSystemDns"],
-                    subtitle = strings["dns.appendSystemDnsHint"],
-                    checked = settings.appendSystemDns,
-                    onCheckedChange = { value -> update { it.copy(appendSystemDns = value) } },
-                )
+                SettingAnchor("dns.appendSystemDns", focusAnchor) {
+                    SwitchRow(
+                        title = strings["dns.appendSystemDns"],
+                        subtitle = strings["dns.appendSystemDnsHint"],
+                        checked = settings.appendSystemDns,
+                        onCheckedChange = { value -> update { it.copy(appendSystemDns = value) } },
+                    )
+                }
             }
 
-            OutlinedButton(
-                modifier = Modifier.fillMaxWidth(),
-                onClick = {
-                    scope.launch {
-                        if (controller.reloadConfig()) repository.postMessage(strings["settings.reloaded"])
-                    }
-                },
-            ) {
-                Text(strings["dns.apply"])
+            SettingAnchor("dns.apply", focusAnchor) {
+                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        scope.launch {
+                            if (controller.reloadConfig()) repository.postMessage(strings["settings.reloaded"])
+                        }
+                    },
+                ) {
+                    Text(strings["dns.apply"])
+                }
             }
         }
     }
