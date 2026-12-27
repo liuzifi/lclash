@@ -217,46 +217,231 @@ class AppRepository(private val app: Application) {
     ): Result<Profile> = withContext(Dispatchers.IO) {
         ready.await()
         runCatching {
-            ConfigPipeline.validateRaw(content)
-            val autoActivate = shouldAutoActivateImport()
-            val id = createProfileSync(label, url, content, overwriteType, scriptId)
-            if (autoActivate) activateImportedProfileSync(id)
-            refreshProfilesSync()
-            if (_settings.value.activeProfileId == id) refreshRulesSync()
-            if (!silent) postMessage("已导入配置: ${label.ifBlank { "未命名配置" }}")
-            db.profile(id) ?: error("配置写入失败")
+            val profile = importTextSync(label, content, url, overwriteType, scriptId)
+            if (!silent) postMessage("已导入配置: ${profile.label}")
+            profile
         }
+    }
+
+    private fun importTextSync(
+        label: String,
+        content: String,
+        url: String = "",
+        overwriteType: String = "none",
+        scriptId: Long? = null,
+    ): Profile {
+        val normalized = content.trim().removePrefix("\uFEFF").trim()
+        ConfigPipeline.validateRaw(normalized)
+        val autoActivate = shouldAutoActivateImport()
+        val id = createProfileSync(label.trim(), url, normalized, overwriteType, scriptId)
+        if (autoActivate) activateImportedProfileSync(id)
+        refreshProfilesSync()
+        if (_settings.value.activeProfileId == id) refreshRulesSync()
+        return db.profile(id) ?: error("配置写入失败")
     }
 
     suspend fun importProfileFromUrl(url: String): Result<Profile> =
         withContext(Dispatchers.IO) {
             ready.await()
+            runCatching { importUrlSync(url) }
+        }
+
+    private fun importUrlSync(rawUrl: String): Profile {
+        val target = normalizeHttpUrl(rawUrl)
+        val uri = Uri.parse(target)
+        val fetched = fetchSubscription(target, previous = null)
+        val body = (fetched.body ?: error("订阅内容为空")).trim().removePrefix("\uFEFF").trim()
+        ConfigPipeline.validateRaw(body)
+        val base = deriveRemoteLabel(uri, fetched)
+        val used = db.profiles().map { it.label }.toSet()
+        val label = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base ($it)" }.first { it !in used }
+        val autoActivate = shouldAutoActivateImport()
+        val id = createProfileSync(label, target, body)
+        val created = db.profile(id) ?: error("配置写入失败")
+        db.updateProfile(created.copy(subscriptionInfo = fetched.info.toJson()))
+        if (autoActivate) activateImportedProfileSync(id)
+        refreshProfilesSync()
+        refreshRulesSync()
+        postMessage("订阅已导入: ${label.ifBlank { "未命名配置" }}")
+        return db.profile(id) ?: created
+    }
+
+    private fun normalizeHttpUrl(rawUrl: String): String {
+        val target = rawUrl.trim().trim('<', '>').trim('"', '\'').trimEnd('.', ',', ';')
+        val uri = runCatching { Uri.parse(target) }.getOrNull() ?: error("订阅链接无效")
+        val scheme = uri.scheme?.lowercase()
+        require(
+            scheme in HTTP_SCHEMES && !uri.host.isNullOrBlank() && target.none { it.isWhitespace() },
+        ) { "仅支持 HTTP/HTTPS 订阅链接" }
+        return if (uri.scheme == scheme) target else uri.buildUpon().scheme(scheme).build().toString()
+    }
+
+    private fun deriveRemoteLabel(uri: Uri, fetched: FetchedSubscription): String {
+        val pathName = runCatching { uri.pathSegments?.lastOrNull { it.isNotBlank() } }.getOrNull()
+            ?.trim()
+            ?.takeIf { it.endsWith(".yaml", true) || it.endsWith(".yml", true) }
+            ?.let(::stripConfigExtension)
+        val fragment = uri.fragment?.trim()?.takeIf { it.isNotEmpty() }?.let(::stripConfigExtension)
+        val candidates = listOf(
+            uri.getQueryParameter("name")?.let(::stripConfigExtension),
+            uri.getQueryParameter("title")?.let(::stripConfigExtension),
+            uri.getQueryParameter("filename")?.let(::stripConfigExtension),
+            fetched.title?.let(::stripConfigExtension),
+            pathName,
+            fragment,
+            uri.host,
+        )
+        return candidates.filterNotNull().map { it.trim() }.firstOrNull {
+            it.length in 1..80 && it.none { c -> c.isISOControl() || c in "/\\?&=#" }
+        } ?: "订阅 ${System.currentTimeMillis()}"
+    }
+
+    private fun stripConfigExtension(name: String): String {
+        val trimmed = name.trim()
+        val dot = trimmed.lastIndexOf('.')
+        if (dot > 0 && trimmed.substring(dot + 1).lowercase() in setOf("yaml", "yml")) {
+            return trimmed.substring(0, dot).trim()
+        }
+        return trimmed
+    }
+
+    /** Imports clipboard text, a subscription link (including direct .yaml links), or raw YAML. */
+    suspend fun importFromInput(raw: String, fallbackLabel: String): Result<Profile> =
+        withContext(Dispatchers.IO) {
+            ready.await()
             runCatching {
-                val target = url.trim()
-                val uri = Uri.parse(target)
-                require(uri.scheme in listOf("http", "https") && !uri.host.isNullOrBlank() && target.none { it.isWhitespace() }) {
-                    "仅支持 http/https 订阅地址"
+                val text = raw.trim().removePrefix("\uFEFF").trim()
+                require(text.isNotEmpty()) { "请输入配置内容或链接" }
+                val link = extractImportLink(text)
+                if (link == null) {
+                    if (isUnsupportedLink(text)) error("不支持的链接")
+                    val profile = importTextSync(fallbackLabel, text)
+                    postMessage("已导入配置: ${profile.label}")
+                    return@runCatching profile
                 }
-                val fetched = fetchSubscription(target, previous = null)
-                val body = fetched.body ?: error("订阅内容为空")
-                ConfigPipeline.validateRaw(body)
-                val base = sequenceOf(uri.getQueryParameter("name"), uri.getQueryParameter("title"),
-                    fetched.title, uri.fragment, uri.host).filterNotNull().map { it.trim() }
-                    .firstOrNull { it.length in 1..80 && it.none { c -> c.isISOControl() || c in "/\\?&=#" } }
-                    ?: "订阅 ${System.currentTimeMillis()}"
-                val used = db.profiles().map { it.label }.toSet()
-                val label = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base ($it)" }.first { it !in used }
-                val autoActivate = shouldAutoActivateImport()
-                val id = createProfileSync(label, target, body)
-                val created = db.profile(id) ?: error("配置写入失败")
-                db.updateProfile(created.copy(subscriptionInfo = fetched.info.toJson()))
-                if (autoActivate) activateImportedProfileSync(id)
-                refreshProfilesSync()
-                refreshRulesSync()
-                postMessage("订阅已导入: ${label.ifBlank { "未命名配置" }}")
-                db.profile(id) ?: created
+                val remote = link.substringBefore("://", "").lowercase() in HTTP_SCHEMES
+                val profile = importLinkSync(link, fallbackLabel)
+                if (!remote) postMessage("已导入配置: ${profile.label}")
+                profile
             }
         }
+
+    private fun importLinkSync(link: String, fallbackLabel: String): Profile {
+        val scheme = link.substringBefore("://", "").lowercase()
+        return when (scheme) {
+            in HTTP_SCHEMES -> importUrlSync(link)
+            "file", "content", "" -> {
+                val (name, content) = readLocalLink(link)
+                importTextSync(stripConfigExtension(name.ifBlank { fallbackLabel }), content)
+            }
+            else -> error("不支持的链接")
+        }
+    }
+
+    private fun readLocalLink(link: String): Pair<String, String> {
+        val uri = runCatching { Uri.parse(link) }.getOrNull()
+        val scheme = uri?.scheme?.lowercase().orEmpty()
+        if (scheme == "content" && uri != null) {
+            val bytes = runCatching {
+                app.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            }.getOrNull() ?: error("无法读取所选文件")
+            val name = runCatching {
+                app.contentResolver.query(
+                    uri,
+                    arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+            }.getOrNull()?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment.orEmpty()
+            return name to String(bytes, Charsets.UTF_8)
+        }
+        val path = (if (scheme == "file" && uri != null) fileUriPath(uri, link) else link).trim()
+        val looksLikePath = path.startsWith("/") || Regex("^[A-Za-z]:[\\\\/]").containsMatchIn(path)
+        require(looksLikePath) { "不支持的本地文件链接" }
+        val file = File(path)
+        require(file.isFile && file.canRead()) { "无法读取本地文件" }
+        val content = runCatching { file.readText() }.getOrNull() ?: error("无法读取本地文件")
+        return file.name to content
+    }
+
+    private fun fileUriPath(uri: Uri, fallback: String): String {
+        val segments = runCatching { uri.pathSegments }.getOrNull()?.filter { it.isNotEmpty() }.orEmpty()
+        if (segments.isEmpty() && uri.host.isNullOrBlank()) {
+            return fallback.removePrefix("file://").substringBefore('?').trim()
+        }
+        when {
+            segments.firstOrNull()?.contains(':') == true -> return segments.joinToString("/")
+            !uri.host.isNullOrBlank() && !uri.host.equals("localhost", true) -> {
+                val host = uri.host.orEmpty()
+                return if (host.length == 1 && host[0].isLetter()) {
+                    "$host:/${segments.joinToString("/")}"
+                } else {
+                    "//$host/${segments.joinToString("/")}"
+                }
+            }
+            else -> return "/${segments.joinToString("/")}"
+        }
+    }
+
+    private fun extractImportLink(raw: String): String? {
+        val text = raw.trim().removePrefix("\uFEFF").trim()
+        if (text.isEmpty()) return null
+        val scheme = text.substringBefore("://", "").lowercase()
+        if ("://" in text && scheme in DEEP_LINK_SCHEMES) {
+            val uri = runCatching { Uri.parse(text) }.getOrNull()
+            val inner = uri?.let { parsed ->
+                sequenceOf("url", "link", "config")
+                    .mapNotNull { key -> parsed.getQueryParameter(key)?.trim() }
+                    .firstOrNull { it.isNotEmpty() }
+                    ?: parsed.path?.trim('/')?.takeIf {
+                        it.startsWith("http://", true) || it.startsWith("https://", true) ||
+                            it.startsWith("file://", true) || it.startsWith("content://", true)
+                    }
+            }
+            if (!inner.isNullOrBlank()) {
+                val innerText = inner.trim()
+                val innerScheme = innerText.substringBefore("://", "").lowercase()
+                return if (innerScheme in IMPORT_LINK_SCHEMES) {
+                    trimLinkTail(innerText)
+                } else {
+                    extractImportLink(innerText) ?: innerText
+                }
+            }
+        }
+        if (isLocalConfigPath(text)) return trimLinkTail(text)
+        if (text.none { it.isWhitespace() }) {
+            val single = trimLinkTail(text)
+            if (single.substringBefore("://", "").lowercase() in IMPORT_LINK_SCHEMES) return single
+        }
+        if (looksLikeYamlConfig(text)) return null
+        val match = URL_IN_TEXT_REGEX.find(text) ?: return null
+        return trimLinkTail(match.value)
+    }
+
+    private fun trimLinkTail(value: String): String =
+        value.trim().trimEnd(*URL_TRAILING_CHARS).trim()
+
+    private fun isLocalConfigPath(text: String): Boolean {
+        if ('\n' in text || '\r' in text) return false
+        if (!(text.endsWith(".yaml", true) || text.endsWith(".yml", true))) return false
+        return text.startsWith("/") || Regex("^[A-Za-z]:[\\\\/]").containsMatchIn(text)
+    }
+
+    private fun isUnsupportedLink(text: String): Boolean {
+        if ("://" !in text || text.any { it.isWhitespace() }) return false
+        val scheme = text.substringBefore("://", "")
+        return scheme.isNotEmpty() && scheme.all { it.isLetterOrDigit() || it in "+.-" }
+    }
+
+    private fun looksLikeYamlConfig(text: String): Boolean {
+        val parsed = runCatching { ConfigPipeline.parseYaml(text) }.getOrNull()
+        if (parsed != null) {
+            return parsed.keys.any { it.trim().lowercase() in CLASH_CONFIG_KEYS }
+        }
+        if ('\n' !in text) return false
+        return CLASH_CONFIG_KEY_LINE_REGEX.containsMatchIn(text)
+    }
 
     suspend fun updateProfile(id: Long): Result<Profile> = withContext(Dispatchers.IO) {
         ready.await()
@@ -854,18 +1039,36 @@ class AppRepository(private val app: Application) {
             in 200..299 -> {
                 val text = String(result.body, Charsets.UTF_8).trim().removePrefix("\uFEFF")
                 if (text.isBlank()) error("订阅服务器返回了空内容")
-                val title = result.headers["profile-title"]?.let {
-                    if (it.startsWith("base64:", true)) runCatching {
-                        String(Base64.getDecoder().decode(it.substringAfter(':')), Charsets.UTF_8)
-                    }.getOrNull() else Uri.decode(it)
+                val title = result.headers["profile-title"]?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+                    if (raw.startsWith("base64:", true)) {
+                        runCatching {
+                            String(Base64.getDecoder().decode(raw.substringAfter(':').trim()), Charsets.UTF_8)
+                        }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+                    } else {
+                        (runCatching { Uri.decode(raw) }.getOrNull() ?: raw).trim().takeIf { it.isNotEmpty() }
+                    }
                 }
-                val disposition = result.headers["content-disposition"].orEmpty()
-                val filename = Regex("""(?i)filename\*?\s*=\s*"?(?:UTF-8'')?([^";]+)""").find(disposition)
-                    ?.groupValues?.get(1)?.let { Uri.decode(it).removeSuffix(".yaml").removeSuffix(".yml") }
-                FetchedSubscription(body = text, info = info, title = title?.takeIf { it.isNotBlank() } ?: filename)
+                val filename = extractDispositionFilename(result.headers["content-disposition"])
+                FetchedSubscription(body = text, info = info, title = title ?: filename)
             }
             else -> error("订阅下载失败（HTTP ${result.code}）")
         }
+    }
+
+    private fun extractDispositionFilename(disposition: String?): String? {
+        if (disposition.isNullOrBlank()) return null
+        val extended = Regex("""(?i)(?:^|;)\s*filename\*\s*=\s*"?([^";]+)""").find(disposition)
+        val plain = Regex("""(?i)(?:^|;)\s*filename\s*=\s*"?([^";]+)""").find(disposition)
+        val raw = (extended ?: plain)?.groupValues?.getOrNull(1)?.trim()?.trim('"') ?: return null
+        val encoded = if (extended != null) {
+            val parts = raw.split('\'', limit = 3)
+            if (parts.size == 3) parts[2] else raw
+        } else {
+            raw
+        }
+        val decoded = (runCatching { Uri.decode(encoded) }.getOrNull() ?: encoded).trim()
+        val base = decoded.substringAfterLast('/').substringAfterLast('\\').trim()
+        return base.takeIf { it.isNotEmpty() }?.let(::stripConfigExtension)
     }
 
     private fun parseUserInfo(header: String, base: SubscriptionInfo): SubscriptionInfo {
@@ -887,18 +1090,8 @@ class AppRepository(private val app: Application) {
 
     // --------------------------------------------------------- deep link / import
 
-    suspend fun importFromDeepLink(rawUrl: String): Result<Profile> {
-        val url = rawUrl.trim()
-        if (url.startsWith("http://") || url.startsWith("https://")) {
-            return importProfileFromUrl(url)
-        }
-        // Custom schemes such as lclash://install-config?url=<subscription>
-        val target = runCatching { Uri.parse(url).getQueryParameter("url")?.trim().orEmpty() }.getOrDefault("")
-        if (target.startsWith("http://") || target.startsWith("https://")) {
-            return importProfileFromUrl(target)
-        }
-        return Result.failure(IllegalArgumentException("不支持的链接"))
-    }
+    suspend fun importFromDeepLink(rawUrl: String): Result<Profile> =
+        importFromInput(rawUrl, "导入的配置")
 
     suspend fun importFromUri(uri: Uri): Result<ImportSummary> = withContext(Dispatchers.IO) {
         ready.await()
@@ -942,11 +1135,18 @@ class AppRepository(private val app: Application) {
                 return ImportSummary(profiles = count, restored = true, message = "已从备份恢复 $count 个配置")
             }
         }
-        if (text.startsWith("http://") || text.startsWith("https://")) {
-            val result = importProfileFromUrl(text).getOrThrow()
-            return ImportSummary(profiles = 1, message = "已导入订阅: ${result.label}")
+        val link = extractImportLink(text)
+        if (link != null) {
+            val fallback = nameHint?.let(::stripConfigExtension)?.ifBlank { null } ?: "导入的配置"
+            val result = importLinkSync(link, fallback)
+            val remote = link.substringBefore("://", "").lowercase() in HTTP_SCHEMES
+            return ImportSummary(
+                profiles = 1,
+                message = (if (remote) "已导入订阅: " else "已导入配置: ") + result.label,
+            )
         }
-        val label = nameHint?.substringBeforeLast('.')?.ifBlank { null } ?: "导入的配置"
+        if (isUnsupportedLink(text)) error("不支持的链接")
+        val label = nameHint?.let(::stripConfigExtension)?.ifBlank { null } ?: "导入的配置"
         val profile = importProfileFromText(label, text, silent = true).getOrThrow()
         return ImportSummary(profiles = 1, message = "已导入配置: ${profile.label}")
     }
@@ -1170,6 +1370,33 @@ class AppRepository(private val app: Application) {
         const val BACKUP_FORMAT = "lclash-backup-v1"
         const val DEFAULT_PROFILE_LABEL = "默认配置"
         private const val MANAGED_DEFAULT_GROUP_NAME = "默认代理"
+        private val DEEP_LINK_SCHEMES = setOf("lclash", "clash", "clashmeta", "flclash")
+        private val HTTP_SCHEMES = setOf("http", "https")
+        private val IMPORT_LINK_SCHEMES = setOf("http", "https", "file", "content")
+        private val URL_TRAILING_CHARS = charArrayOf(
+            '.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '\'', '>',
+            '，', '。', '；', '：', '！', '？', '）', '】', '》', '」', '』', '”', '’',
+        )
+        private val URL_IN_TEXT_REGEX = Regex(
+            """(?i)(?:https?|file|content)://[^\s\p{Z}\p{Cf}<>"'`，。；：！？）】》]+""",
+        )
+        private val CLASH_CONFIG_KEYS = setOf(
+            "port", "socks-port", "mixed-port", "redir-port", "tproxy-port",
+            "allow-lan", "bind-address", "lan-allowed-ips", "lan-disallowed-ips",
+            "mode", "log-level", "ipv6", "external-controller", "external-controller-tls",
+            "external-controller-unix", "external-controller-pipe", "external-controller-cors",
+            "external-ui", "external-ui-url", "external-ui-name", "secret",
+            "authentication", "skip-auth-prefixes", "interface-name", "routing-mark",
+            "proxies", "proxy-groups", "proxy-providers", "rule-providers", "rules",
+            "sub-rules", "dns", "hosts", "tun", "sniffer", "profile", "ebpf",
+            "listeners", "ntp", "experimental", "geodata-mode", "geodata-loader",
+            "geo-auto-update", "geo-update-interval", "geox-url", "global-ua",
+            "unified-delay", "tcp-concurrent", "keep-alive-interval", "find-process-mode",
+            "global-client-fingerprint", "tls", "iptables",
+        )
+        private val CLASH_CONFIG_KEY_LINE_REGEX = Regex(
+            "(?im)^\\s*(?:" + CLASH_CONFIG_KEYS.joinToString("|") { Regex.escape(it) } + ")\\s*:",
+        )
         private val BUILT_IN_PROXY_NAMES = setOf(
             "DIRECT",
             "REJECT",

@@ -4,8 +4,6 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -15,6 +13,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lclash.app.service.RunState
 import com.lclash.app.ui.LclashApp
 import com.lclash.app.ui.theme.LclashTheme
 import kotlinx.coroutines.flow.map
@@ -22,11 +21,16 @@ import kotlinx.coroutines.flow.map
 class MainActivity : ComponentActivity() {
     private var incomingLink by mutableStateOf<String?>(null)
     private var vpnRequestTick by mutableIntStateOf(0)
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private val hideAfterBackground = Runnable { moveTaskToBack(true) }
+    private lateinit var lightModeScheduler: LightModeScheduler
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        lightModeScheduler = LightModeScheduler(
+            app = application,
+            readSetting = { AppGraph.repository.settings.value },
+            isCoreRunning = { AppGraph.controller.runState.value == RunState.STARTED },
+            enter = { finishAndRemoveTask() },
+        ).also { it.start() }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
@@ -60,22 +64,8 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
     }
 
-    override fun onUserLeaveHint() {
-        super.onUserLeaveHint()
-        val settings = AppGraph.repository.settings.value
-        if (settings.lightMode) {
-            mainHandler.removeCallbacks(hideAfterBackground)
-            mainHandler.postDelayed(hideAfterBackground, settings.lightModeDelayMinutes * 60_000L)
-        }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        mainHandler.removeCallbacks(hideAfterBackground)
-    }
-
     override fun onDestroy() {
-        mainHandler.removeCallbacks(hideAfterBackground)
+        if (::lightModeScheduler.isInitialized) lightModeScheduler.stop()
         super.onDestroy()
     }
 

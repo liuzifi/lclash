@@ -1,12 +1,8 @@
 package com.lclash.app.ui.screens
 
-import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
 
 import android.os.SystemClock
 import androidx.compose.foundation.Canvas
@@ -42,6 +38,7 @@ import kotlin.math.roundToInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lclash.app.AppGraph
 import com.lclash.app.CoreEvents
+import com.lclash.app.QrScanContract
 import com.lclash.app.data.HttpClient
 import com.lclash.app.data.ProxyGroupUi
 import com.lclash.app.data.ProxyNodeUi
@@ -49,8 +46,6 @@ import com.lclash.app.data.AppSettings
 import com.lclash.app.service.RunState
 import com.lclash.app.ui.LocalStrings
 import com.lclash.app.ui.components.*
-import com.journeyapps.barcodescanner.ScanContract
-import com.journeyapps.barcodescanner.ScanOptions
 import com.lclash.core.CoreBridge
 import com.lclash.service.models.Traffic
 import com.lclash.service.models.requestCoreTraffic
@@ -86,46 +81,17 @@ fun DashboardScreen(
             repository.postMessage(strings["profiles.contentRequired"])
             return
         }
-        val scheme = text.substringBefore("://").lowercase()
-        val isDeepLink = "://" in text && scheme in setOf("lclash", "clash", "clashmeta", "flclash")
-        val link = if (isDeepLink) android.net.Uri.parse(text).getQueryParameter("url").orEmpty().trim() else text
-        if (isDeepLink && link.isBlank()) {
-            repository.postMessage(strings.format("profiles.importFailed", "URL"))
-            return
-        }
         scope.launch {
-            val result = when {
-                link.startsWith("http://") || link.startsWith("https://") -> repository.importProfileFromUrl(link)
-                isDeepLink -> Result.failure<com.lclash.app.data.Profile>(IllegalArgumentException("不支持的链接"))
-                else -> repository.importProfileFromText(fallbackLabel, link)
-            }
-            result.onSuccess { controller.reloadConfig() }
+            repository.importFromInput(text, fallbackLabel)
+                .onSuccess { controller.reloadConfig() }
                 .onFailure { repository.postMessage(strings.format("profiles.importFailed", it.message ?: "error")) }
         }
     }
 
-    fun scanOptions(): ScanOptions = ScanOptions().apply {
-        setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-        setPrompt(strings["dash.scanQr"])
-        setBeepEnabled(false)
-        setOrientationLocked(false)
+    val scanLauncher = rememberLauncherForActivityResult(QrScanContract()) { contents ->
+        if (!contents.isNullOrBlank()) importText(contents, strings["dash.scanQr"])
     }
-
-    val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
-        val contents = result?.contents?.trim().orEmpty()
-        if (contents.isNotEmpty()) importText(contents, strings["dash.scanQr"])
-    }
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) scanLauncher.launch(scanOptions())
-        else repository.postMessage(strings["dash.cameraDenied"])
-    }
-    fun launchScan() {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-            scanLauncher.launch(scanOptions())
-        } else {
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-        }
-    }
+    fun launchScan() { scanLauncher.launch(Unit) }
 
     var changing by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
@@ -611,7 +577,7 @@ private fun DashboardUrlDialog(
         importing = true
         errorMessage = ""
         scope.launch {
-            val result = repository.importProfileFromUrl(url.trim())
+            val result = repository.importFromInput(url.trim(), strings["profiles.addUrl"])
             importing = false
             result.onSuccess { onImported() }
                 .onFailure { errorMessage = it.message ?: strings["profiles.invalid"] }

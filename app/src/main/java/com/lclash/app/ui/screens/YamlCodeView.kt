@@ -1,5 +1,6 @@
 package com.lclash.app.ui.screens
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -15,11 +16,15 @@ import android.text.TextUtils
 import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ViewTreeObserver
+import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import kotlin.math.abs
 
 internal data class EditorColors(val ink: Int, val muted: Int, val key: Int, val value: Int,
-    val gutter: Int, val line: Int, val hit: Int, val active: Int)
+    val gutter: Int, val line: Int, val hit: Int, val active: Int, val flash: Int)
 
 /** One logical line per layout line. Paint only the viewport, even for long rule lists. */
 internal class YamlCodeView(context: Context, editable: Boolean, initial: String,
@@ -41,16 +46,36 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
     private var documentGeneration = 0
     private var rehighlightPending = false
     private var internalChange = false
-    private var wrap = false
+    private var wrap = true
     private var totalLines = 1
     private var lineNumberDigits = 1
     private var newlineOffsets = IntArray(0)
+    private var notifyPending = false
+    private var scrolling = false
+    private var scrollAnimator: ValueAnimator? = null
+    private var flashAnimator: ValueAnimator? = null
+    private var flashStart = -1
+    private var flashEnd = -1
+    private var flashAlpha = 0f
 
     private val rehighlightTask = Runnable {
         if (rehighlightPending) {
             rehighlightPending = false
             invalidate()
         }
+    }
+
+    private val notifyTask = Runnable {
+        if (notifyPending) {
+            notifyPending = false
+            changed(text?.toString().orEmpty())
+        }
+    }
+
+    // Defer syntax-span rebuilds until scrolling settles so flings stay smooth.
+    private val scrollSettleTask = Runnable {
+        scrolling = false
+        invalidate()
     }
 
     init {
@@ -62,7 +87,7 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
         imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         typeface = Typeface.MONOSPACE
         textSize = 14f
-        setHorizontallyScrolling(true)
+        configureWrap(true)
         setPadding((52 * unit).toInt(), (6 * unit).toInt(), (8 * unit).toInt(), (8 * unit).toInt())
         isVerticalScrollBarEnabled = true
         setText(initial)
@@ -90,15 +115,18 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
                     hits = emptyList()
                     current = -1
                     markDocumentChanged()
-                    changed(s.toString())
+                    notifyPending = true
+                    handler.removeCallbacks(notifyTask)
+                    handler.postDelayed(notifyTask, CHANGE_DEBOUNCE_MS)
                 }
             })
         }
+        setOnFocusChangeListener { _, hasFocus ->
+            if (!hasFocus) flushChanges()
+        }
     }
 
-    /** Toggles soft wrapping. When off, long lines scroll horizontally. */
-    fun setWrapEnabled(enabled: Boolean) {
-        if (wrap == enabled) return
+    private fun configureWrap(enabled: Boolean) {
         wrap = enabled
         setHorizontallyScrolling(!enabled)
         isHorizontalScrollBarEnabled = !enabled
@@ -106,10 +134,36 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
             breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
             hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
         }
-        scrollTo(0, scrollY)
+    }
+
+    /** Toggles soft wrapping. When off, long lines scroll horizontally. */
+    fun setWrapEnabled(enabled: Boolean) {
+        if (wrap == enabled) return
+        val topOffset = layout?.let { l ->
+            val first = l.getLineForVertical((scrollY - paddingTop).coerceAtLeast(0))
+                .coerceIn(0, l.lineCount - 1)
+            l.getLineStart(first)
+        }
+        cancelScrollAnimation()
+        configureWrap(enabled)
+        if (enabled) scrollTo(0, scrollY)
         invalidateHighlight()
         requestLayout()
         invalidate()
+        if (topOffset != null) afterLayout {
+            val l = layout ?: return@afterLayout
+            val line = l.getLineForOffset(topOffset.coerceIn(0, length()))
+            scrollTo(0, (paddingTop + l.getLineTop(line)).coerceIn(0, maxScrollY()))
+        }
+    }
+
+    /** Delivers any pending text change immediately so save/search/outline see fresh data. */
+    fun flushChanges() {
+        handler.removeCallbacks(notifyTask)
+        if (notifyPending) {
+            notifyPending = false
+            changed(text?.toString().orEmpty())
+        }
     }
 
     fun applyStyle(palette: EditorColors, matches: List<IntRange>, selected: Int) {
@@ -126,19 +180,37 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
         }
     }
 
-    fun reveal(start: Int, end: Int = start) {
-        if (start !in 0..length() || end !in start..length()) return
+    fun reveal(start: Int, end: Int = start, flash: Boolean = false) {
+        val len = length()
+        if (start !in 0..len || end !in start..len) return
+        cancelScrollAnimation()
         setSelection(start, end)
-        post {
-            if (start <= length() && layout != null) {
-                bringPointIntoView(start)
-                val top = layout.getLineTop(layout.getLineForOffset(start))
-                scrollTo(scrollX, (top - height / 3).coerceIn(0, (layout.height + paddingBottom + paddingTop - height).coerceAtLeast(0)))
-            }
+        if (flash) startFlash(start, end)
+        ensureLaidOut { scrollToRange(start, end) }
+    }
+
+    /** Selects the complete logical line containing [offset] and flashes it. */
+    fun revealLine(offset: Int, selectLine: Boolean = true, flash: Boolean = true) {
+        val doc = text?.toString() ?: return
+        if (offset !in 0..doc.length) return
+        var start = offset
+        var end = offset
+        if (selectLine) {
+            while (start > 0 && doc[start - 1] != '\n') start--
+            while (end < doc.length && doc[end] != '\n') end++
         }
+        reveal(start, end, flash)
     }
 
     fun replaceDocument(value: String, cursor: Int) {
+        cancelScrollAnimation()
+        flashAnimator?.cancel()
+        flashAnimator = null
+        flashAlpha = 0f
+        flashStart = -1
+        flashEnd = -1
+        notifyPending = false
+        handler.removeCallbacks(notifyTask)
         internalChange = true
         beginBatchEdit()
         try {
@@ -159,17 +231,109 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
         changed(editableText.toString())
     }
 
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) cancelScrollAnimation()
+        return super.onTouchEvent(event)
+    }
+
+    override fun onScrollChanged(horizontal: Int, vertical: Int, oldHorizontal: Int, oldVertical: Int) {
+        super.onScrollChanged(horizontal, vertical, oldHorizontal, oldVertical)
+        if (layout != null && (horizontal != oldHorizontal || vertical != oldVertical)) {
+            scrolling = true
+            handler.removeCallbacks(scrollSettleTask)
+            handler.postDelayed(scrollSettleTask, SCROLL_SETTLE_MS)
+        }
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         if (rehighlightPending) {
             handler.removeCallbacks(rehighlightTask)
             handler.postDelayed(rehighlightTask, HIGHLIGHT_DEBOUNCE_MS)
         }
+        if (notifyPending) {
+            handler.removeCallbacks(notifyTask)
+            handler.postDelayed(notifyTask, CHANGE_DEBOUNCE_MS)
+        }
     }
 
     override fun onDetachedFromWindow() {
         handler.removeCallbacks(rehighlightTask)
+        handler.removeCallbacks(notifyTask)
+        handler.removeCallbacks(scrollSettleTask)
+        scrollAnimator?.cancel()
+        scrollAnimator = null
+        flashAnimator?.cancel()
+        flashAnimator = null
         super.onDetachedFromWindow()
+    }
+
+    private fun afterLayout(action: () -> Unit) {
+        if (!isAttachedToWindow) return
+        viewTreeObserver.addOnGlobalLayoutListener(object : ViewTreeObserver.OnGlobalLayoutListener {
+            override fun onGlobalLayout() {
+                viewTreeObserver.removeOnGlobalLayoutListener(this)
+                action()
+            }
+        })
+    }
+
+    private fun ensureLaidOut(action: () -> Unit) {
+        if (layout != null) {
+            action()
+        } else {
+            afterLayout(action)
+        }
+    }
+
+    private fun maxScrollY(): Int {
+        val l = layout ?: return 0
+        return (l.height + paddingTop + paddingBottom - height).coerceAtLeast(0)
+    }
+
+    private fun cancelScrollAnimation() {
+        scrollAnimator?.cancel()
+        scrollAnimator = null
+    }
+
+    private fun animateScrollTo(target: Int) {
+        cancelScrollAnimation()
+        val end = target.coerceIn(0, maxScrollY())
+        if (end == scrollY) return
+        val distance = abs(end - scrollY)
+        val duration = (160L + distance * 140L / height.coerceAtLeast(1)).coerceIn(170L, 380L)
+        scrollAnimator = ValueAnimator.ofInt(scrollY, end).apply {
+            this.duration = duration
+            interpolator = DecelerateInterpolator(1.7f)
+            addUpdateListener { animation -> scrollTo(scrollX, animation.animatedValue as Int) }
+            start()
+        }
+    }
+
+    private fun scrollToRange(start: Int, end: Int) {
+        val l = layout ?: return
+        if (height <= 0) return
+        val len = length()
+        val startLine = l.getLineForOffset(start.coerceIn(0, len))
+        val top = paddingTop + l.getLineTop(startLine)
+        animateScrollTo(top - height / 3)
+    }
+
+    private fun startFlash(start: Int, end: Int) {
+        flashAnimator?.cancel()
+        flashStart = start
+        flashEnd = end.coerceAtLeast(start)
+        flashAlpha = 1f
+        flashAnimator = ValueAnimator.ofFloat(1f, 0f).apply {
+            duration = 1100L
+            interpolator = DecelerateInterpolator(1.3f)
+            addUpdateListener {
+                flashAlpha = it.animatedValue as Float
+                invalidate()
+            }
+            start()
+        }
+        invalidate()
     }
 
     private fun invalidateHighlight() {
@@ -232,6 +396,13 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
         var added = 0
         for (i in start until newEnd) if (s[i] == '\n') added++
         val delta = count - before
+        if (added == hi - lo) {
+            // Ordinary typing does not add/remove line breaks: update in place.
+            var at = lo
+            for (i in start until newEnd) if (s[i] == '\n') old[at++] = i
+            if (delta != 0) for (i in hi until old.size) old[i] = old[i] + delta
+            return
+        }
         val next = IntArray(old.size - (hi - lo) + added)
         if (lo > 0) System.arraycopy(old, 0, next, 0, lo)
         var at = lo
@@ -287,7 +458,7 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
         val doc = text ?: ""
         val first = l.getLineForVertical((scrollY - paddingTop).coerceAtLeast(0)).coerceIn(0, l.lineCount - 1)
         val last = l.getLineForVertical((scrollY + height).coerceAtLeast(0)).coerceIn(0, l.lineCount - 1)
-        if (!rehighlightPending &&
+        if (!rehighlightPending && !scrolling &&
             (styledGeneration != documentGeneration || styledWidth != l.width ||
                 first < styledFirstLine || last > styledLastLine)) {
             highlightChunk(l, first, last, c)
@@ -306,6 +477,22 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
         pen.color = c.line
         for (line in maxOf(first, activeStart)..minOf(last, activeEnd)) {
             canvas.drawRect(scrollX.toFloat(), y(line), (scrollX + width).toFloat(), y(line + 1), pen)
+        }
+        if (flashAlpha > 0f && flashStart in 0..length()) {
+            val flashFrom = l.getLineForOffset(flashStart.coerceIn(0, length()))
+            val flashTo = l.getLineForOffset(flashEnd.coerceIn(0, length()))
+            val drawFrom = maxOf(first, flashFrom)
+            val drawTo = minOf(last, flashTo)
+            if (drawFrom <= drawTo) {
+                val baseAlpha = (c.flash ushr 24) and 0xFF
+                pen.color = c.flash
+                pen.alpha = (baseAlpha * flashAlpha).toInt().coerceIn(0, 255)
+                canvas.drawRect(scrollX.toFloat(), y(drawFrom), (scrollX + width).toFloat(), y(drawTo + 1), pen)
+                pen.color = c.key
+                pen.alpha = (255 * flashAlpha).toInt().coerceIn(0, 255)
+                canvas.drawRect(scrollX.toFloat(), y(drawFrom), scrollX + 3f * unit, y(drawTo + 1), pen)
+                pen.alpha = 255
+            }
         }
         val firstNumber = newlineCountBefore(l.getLineStart(first)) + 1
         var index = hits.binarySearchBy(from) { it.first }.let { if (it < 0) (-it - 2).coerceAtLeast(0) else it }
@@ -337,7 +524,9 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
     }
 
     companion object {
-        private const val HIGHLIGHT_OVERSCAN_LINES = 150
+        private const val HIGHLIGHT_OVERSCAN_LINES = 120
         private const val HIGHLIGHT_DEBOUNCE_MS = 140L
+        private const val CHANGE_DEBOUNCE_MS = 90L
+        private const val SCROLL_SETTLE_MS = 80L
     }
 }

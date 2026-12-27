@@ -410,24 +410,28 @@ private fun ProxyTile(node: ProxyNodeUi, selected: Boolean, ms: Int?, size: Stri
                     modifier = Modifier.heightIn(min = 28.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = test).padding(horizontal = 4.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (ms == null) Icon(Icons.Rounded.Speed, s["proxies.delay"], Modifier.size(16.dp), tint = delayTint)
+                    if (ms == null) Icon(Icons.Rounded.Bolt, s["proxies.delay"], Modifier.size(18.dp), tint = delayTint)
                     else Text(delayLabel, style = MaterialTheme.typography.labelSmall, color = delayTint, maxLines = 1)
                 }
             }
             if (size != "min") Row(Modifier.fillMaxWidth().heightIn(min = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (size == "expand") Text(node.type, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                 else Spacer(Modifier.weight(1f))
-                Text(
-                    text = delayLabel,
+                Box(
                     modifier = Modifier
+                        .heightIn(min = 20.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(delayTint.copy(alpha = 0.10f))
                         .clickable(onClick = test)
-                        .padding(horizontal = 5.dp, vertical = 1.dp),
-                    color = delayTint,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                )
+                        .then(if (ms == null) Modifier else Modifier.background(delayTint.copy(alpha = 0.10f)))
+                        .padding(horizontal = if (ms == null) 4.dp else 5.dp, vertical = if (ms == null) 0.dp else 1.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (ms == null) {
+                        Icon(Icons.Rounded.Bolt, s["proxies.delay"], Modifier.size(18.dp), tint = delayTint)
+                    } else {
+                        Text(delayLabel, color = delayTint, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
+                }
             }
         }
     }

@@ -35,7 +35,7 @@ import kotlinx.coroutines.*
 
 @Composable
 private fun FindPanel(text: String, editing: Boolean, close: () -> Unit,
-    show: (List<IntRange>, Int) -> Unit, replace: (String, Int) -> Unit) {
+    show: (List<IntRange>, Int) -> Unit, readText: () -> String, replace: (String, Int) -> Unit) {
     val s = LocalStrings.current
     val focus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
@@ -47,7 +47,6 @@ private fun FindPanel(text: String, editing: Boolean, close: () -> Unit,
     var index by remember(text, options) { mutableIntStateOf(-1) }
     var invalid by remember(text, options) { mutableStateOf(false) }
     var busy by remember(text, options) { mutableStateOf(options.query.isNotEmpty()) }
-    val latestText by rememberUpdatedState(text)
     val writable by rememberUpdatedState(editing)
     LaunchedEffect(Unit) { focus.requestFocus() }
     fun select(i: Int) {
@@ -78,12 +77,13 @@ private fun FindPanel(text: String, editing: Boolean, close: () -> Unit,
         busy = true
         scope.launch {
             try {
+                val current = readText()
                 val updated = withContext(Dispatchers.Default) {
-                    search.replace(text, replacement, if (all) null else range)
+                    search.replace(current, replacement, if (all) null else range)
                 }
-                if (latestText != text || options != search || !writable) return@launch
-                if (updated == text) next(1) else {
-                    resume = if (all) 0 else range.last + 1 + (updated.length - text.length) + if (range.isEmpty()) 1 else 0
+                if (readText() != current || options != search || !writable) return@launch
+                if (updated == current) next(1) else {
+                    resume = if (all) 0 else range.last + 1 + (updated.length - current.length) + if (range.isEmpty()) 1 else 0
                     replace(updated, resume.coerceIn(0, updated.length))
                 }
             } catch (e: Exception) {
@@ -135,12 +135,20 @@ private fun FindPanel(text: String, editing: Boolean, close: () -> Unit,
 @Composable
 private fun OutlineSheet(text: String, close: () -> Unit, jump: (Int) -> Unit) {
     val s = LocalStrings.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     val entries by produceState<List<OutlineEntry>?>(null, text) {
         value = withContext(Dispatchers.Default) { yamlOutline(text) }
     }
     val filtered = remember(entries, query) { entries?.filter { it.title.contains(query.trim(), ignoreCase = true) } }
-    AppModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    fun select(offset: Int) {
+        scope.launch {
+            sheetState.hide()
+            jump(offset)
+        }
+    }
+    AppModalBottomSheet(onDismissRequest = close, sheetState = sheetState) {
         Column(Modifier.fillMaxHeight(.7f).padding(horizontal = 16.dp)) {
             OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
                 leadingIcon = { Icon(Icons.Rounded.Search, null) }, label = { Text(s["editor.outline"] + " · " + s["common.search"]) })
@@ -149,7 +157,7 @@ private fun OutlineSheet(text: String, close: () -> Unit, jump: (Int) -> Unit) {
                 filtered.isEmpty() -> Text(s["common.noneFound"], Modifier.padding(16.dp))
                 else -> LazyColumn {
                     items(filtered, key = { it.line }) { item ->
-                        Row(Modifier.fillMaxWidth().clickable { jump(item.offset) }.heightIn(min = 48.dp)
+                        Row(Modifier.fillMaxWidth().clickable { select(item.offset) }.heightIn(min = 48.dp)
                             .padding(start = if (item.top || query.isNotBlank()) 0.dp else 20.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(item.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 style = if (item.top) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium)
@@ -225,8 +233,9 @@ private fun FileSession(profile: Profile, editing: Boolean, effective: Boolean, 
     var searching by remember { mutableStateOf(false) }
     var outline by remember { mutableStateOf(false) }
     var folded by remember { mutableStateOf(false) }
-    var wrap by remember { mutableStateOf(false) }
+    var wrap by remember { mutableStateOf(true) }
     var view by remember { mutableStateOf<YamlCodeView?>(null) }
+    val readText: () -> String = { view?.flushChanges(); text }
     var hits by remember { mutableStateOf<List<IntRange>>(emptyList()) }
     var current by remember { mutableIntStateOf(-1) }
     // Track dirtiness explicitly: comparing a large config string on every
@@ -263,17 +272,20 @@ private fun FileSession(profile: Profile, editing: Boolean, effective: Boolean, 
         current = -1
     }
     fun jump(offset: Int) {
+        view?.flushChanges()
         folded = false
         closeSearch()
-        view?.reveal(offset)
+        view?.revealLine(offset)
     }
     fun finish(save: Boolean) {
         if (saving) return
+        if (save) view?.flushChanges()
         val base = original ?: return
+        val content = text
         saving = true
         scope.launch {
             try {
-                if (save) repo.updateProfileContent(profile.id, text, base).getOrThrow()
+                if (save) repo.updateProfileContent(profile.id, content, base).getOrThrow()
                 runCatching { draft.write(null) }.onFailure { draftError = true }
                 if (save) onSaved() else onDismiss()
             } catch (e: Exception) {
@@ -291,19 +303,28 @@ private fun FileSession(profile: Profile, editing: Boolean, effective: Boolean, 
     val back: () -> Unit = {
         when {
             saving -> Unit
-            searching -> closeSearch()
-            folded -> folded = false
-            editing && dirty -> discard = true
-            else -> onDismiss()
+            else -> {
+                view?.flushChanges()
+                when {
+                    searching -> closeSearch()
+                    folded -> folded = false
+                    editing && dirty -> discard = true
+                    else -> onDismiss()
+                }
+            }
         }
     }
     ProfilePage(profile.label, back, {
         val ready = view != null && !saving
         IconButton(enabled = ready, onClick = {
+            view?.flushChanges()
             folded = false
             if (searching) closeSearch() else searching = true
         }) { Icon(Icons.Rounded.Search, s["common.search"]) }
-        IconButton(enabled = ready, onClick = { outline = true }) { Icon(Icons.Rounded.AccountTree, s["editor.outline"]) }
+        IconButton(enabled = ready, onClick = {
+            view?.flushChanges()
+            outline = true
+        }) { Icon(Icons.Rounded.AccountTree, s["editor.outline"]) }
         if (editing) IconButton(enabled = ready && dirty && text.isNotBlank(), onClick = { finish(true) }) {
             Icon(Icons.Rounded.Save, s["common.save"])
         }
@@ -322,7 +343,11 @@ private fun FileSession(profile: Profile, editing: Boolean, effective: Boolean, 
                 Spacer(Modifier.width(8.dp))
                 FilterChip(effective, { switch(true) }, { Text(s["profiles.effective"]) })
             }
-            TextButton(enabled = !saving && view != null, onClick = { closeSearch(); folded = !folded }) {
+            TextButton(enabled = !saving && view != null, onClick = {
+                closeSearch()
+                view?.flushChanges()
+                folded = !folded
+            }) {
                 Text(s[if (folded) "editor.expand" else "editor.fold"])
             }
             FilterChip(
@@ -341,12 +366,13 @@ private fun FileSession(profile: Profile, editing: Boolean, effective: Boolean, 
             hits = ranges
             current = index
             ranges.getOrNull(index)?.let { view?.reveal(it.first, it.last + 1) }
-        }, { value, cursor -> view?.replaceDocument(value, cursor) })
+        }, readText, { value, cursor -> view?.replaceDocument(value, cursor) })
 
         val c = MaterialTheme.colorScheme
         val palette = EditorColors(c.onSurface.toArgb(), c.onSurfaceVariant.toArgb(), c.primary.toArgb(),
             c.tertiary.toArgb(), c.surfaceContainer.toArgb(), c.surfaceContainerHigh.toArgb(),
-            c.tertiary.copy(alpha = .18f).toArgb(), c.primary.copy(alpha = .38f).toArgb())
+            c.tertiary.copy(alpha = .18f).toArgb(), c.primary.copy(alpha = .38f).toArgb(),
+            c.primary.copy(alpha = .16f).toArgb())
         if (original != null) Box(Modifier.fillMaxWidth().weight(1f)) {
             AndroidView(factory = { ctx ->
                 YamlCodeView(ctx, editing, text) { value ->

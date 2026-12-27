@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lclash.app.AppGraph
+import com.lclash.app.QrScanContract
 import com.lclash.app.data.Profile
 import com.lclash.app.data.ScriptItem
 import com.lclash.app.ui.LocalStrings
@@ -180,25 +181,15 @@ fun ProfilesScreen(
         }
     }
 
-    fun importLinkOrYaml(text: String) {
-        val source = text.trim()
-        val trimmed = if (source.substringBefore("://").lowercase() in listOf("lclash", "clash", "clashmeta", "flclash")) {
-            Uri.parse(source).getQueryParameter("url").orEmpty()
-        } else source
-        if (trimmed.isEmpty()) {
+    fun importLinkOrYaml(text: String, fallbackLabel: String) {
+        if (text.isBlank()) {
             repository.postMessage(strings["profiles.contentRequired"])
             return
         }
         scope.launch {
-            if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-                repository.importProfileFromUrl(trimmed)
-                    .onSuccess { reloadCoreIfNeeded() }
-                    .onFailure { repository.postMessage(strings.format("profiles.importFailed", it.message ?: "error")) }
-            } else {
-                repository.importProfileFromText("剪贴板导入", trimmed)
-                    .onSuccess { reloadCoreIfNeeded() }
-                    .onFailure { repository.postMessage(strings.format("profiles.importFailed", it.message ?: "error")) }
-            }
+            repository.importFromInput(text, fallbackLabel)
+                .onSuccess { reloadCoreIfNeeded() }
+                .onFailure { repository.postMessage(strings.format("profiles.importFailed", it.message ?: "error")) }
         }
     }
 
@@ -226,12 +217,16 @@ fun ProfilesScreen(
             scope.launch {
                 val text = withContext(Dispatchers.IO) { QrUtils.decodeImage(context, uri) }
                 if (text.isNullOrBlank()) {
-                    repository.postMessage(strings.format("profiles.importFailed", "QR"))
+                    repository.postMessage(strings["qr.notFound"])
                 } else {
-                    importLinkOrYaml(text)
+                    importLinkOrYaml(text, strings["profiles.scanQr"])
                 }
             }
         }
+    }
+
+    val scanLauncher = rememberLauncherForActivityResult(QrScanContract()) { contents ->
+        if (!contents.isNullOrBlank()) importLinkOrYaml(contents, strings["profiles.scanQrCamera"])
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -267,9 +262,14 @@ fun ProfilesScreen(
         if (addMenu) AppModalBottomSheet(onDismissRequest = { addMenu = false }) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
                 Text(strings["profiles.add"], Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge)
-                val options = listOf("profiles.scanQr" to Icons.Rounded.QrCodeScanner, "profiles.fromFile" to Icons.Rounded.Folder,
-                    "profiles.fromClipboard" to Icons.Rounded.ContentPaste, "profiles.addUrl" to Icons.Rounded.Link,
-                    "profiles.addLocal" to Icons.Rounded.Code)
+                val options = listOf(
+                    "profiles.scanQrCamera" to Icons.Rounded.QrCodeScanner,
+                    "profiles.scanQr" to Icons.Rounded.PhotoLibrary,
+                    "profiles.fromFile" to Icons.Rounded.Folder,
+                    "profiles.fromClipboard" to Icons.Rounded.ContentPaste,
+                    "profiles.addUrl" to Icons.Rounded.Link,
+                    "profiles.addLocal" to Icons.Rounded.Code,
+                )
                 options.forEachIndexed { i, (label, icon) ->
                     val colors = MaterialTheme.colorScheme
                     ListItem(headlineContent = { Text(strings[label]) }, leadingContent = {
@@ -279,6 +279,7 @@ fun ProfilesScreen(
                     }, modifier = Modifier.clickable {
                         addMenu = false
                         when (label) {
+                            "profiles.scanQrCamera" -> scanLauncher.launch(Unit)
                             "profiles.scanQr" -> qrLauncher.launch(arrayOf("image/*"))
                             "profiles.fromFile" -> fileLauncher.launch(arrayOf("*/*"))
                             "profiles.addUrl", "profiles.addLocal" -> { localEditor = label == "profiles.addLocal"; showAddDialog = true }
@@ -288,7 +289,7 @@ fun ProfilesScreen(
                     if (text.isNullOrBlank()) {
                         repository.postMessage(strings["profiles.contentRequired"])
                     } else {
-                        importLinkOrYaml(text)
+                        importLinkOrYaml(text, strings["profiles.fromClipboard"])
                     }
                             }
                         }
@@ -662,7 +663,7 @@ private fun AddProfileDialog(
         importing = true
         scope.launch {
             val result = if (urlMode) {
-                repository.importProfileFromUrl(url.trim())
+                repository.importFromInput(url.trim(), strings["profiles.addUrl"])
             } else {
                 repository.importProfileFromText(name, content)
             }
