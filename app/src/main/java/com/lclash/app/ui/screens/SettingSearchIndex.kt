@@ -68,6 +68,19 @@ internal data class SettingSearchEntry(
 internal const val SETTING_GROUP_MORE = "tools.more"
 internal const val SETTING_GROUP_SETTINGS = "settings.title"
 
+internal val moreTools = listOf("connections", "settings.geo")
+internal val toolMenus = linkedMapOf(
+    "settings.application" to listOf("settings.about"),
+    "settings.general" to emptyList(),
+    "settings.backup" to emptyList(),
+    "access" to emptyList(),
+    "settings.network" to listOf("dns"),
+    "settings.core" to listOf("providers", "rules", "scripts"),
+    "settings.advanced" to listOf("logs"),
+)
+
+internal val toolPages by lazy { SETTING_SEARCH_ENTRIES.filter { it.anchor == null }.associateBy { it.page } }
+
 internal val SETTING_SEARCH_ENTRIES: List<SettingSearchEntry> by lazy {
     val entries = mutableListOf<SettingSearchEntry>()
     fun page(group: String, route: String, titleKey: String, icon: ImageVector, vararg keywords: String) {
@@ -150,6 +163,8 @@ internal val SETTING_SEARCH_ENTRIES: List<SettingSearchEntry> by lazy {
         "appearance", "外观", "主题", "语言")
     item(SETTING_GROUP_SETTINGS, "settings.general", "settings.general", "general.theme", "settings.theme", Icons.Rounded.Palette,
         "settings.themeSystem", "settings.themeLight", "settings.themeDark", "深色", "浅色", "dark", "light")
+    item(SETTING_GROUP_SETTINGS, "settings.general", "settings.general", "general.palette", "settings.palette", Icons.Rounded.Palette,
+        "palette", "theme", "color", "配色", "主题", "经典蓝", "石墨灰", "翡翠绿", "鸢尾紫", "玫瑰粉", "琥珀金")
     item(SETTING_GROUP_SETTINGS, "settings.general", "settings.general", "general.language", "settings.language", Icons.Rounded.Palette,
         "settings.langSystem", "settings.langZh", "settings.langEn", "中文", "English")
 
@@ -175,7 +190,7 @@ internal val SETTING_SEARCH_ENTRIES: List<SettingSearchEntry> by lazy {
         "webdav", "恢复")
 
     page(SETTING_GROUP_SETTINGS, "access", "settings.accessControl", Icons.Rounded.Apps,
-        "settings.accessControlHint", "access control", "access", "应用")
+        "settings.accessControlHint", "access control", "access", "应用", "分应用")
     item(SETTING_GROUP_SETTINGS, "access", "settings.accessControl", "access.enable", "access.enable", Icons.Rounded.Apps,
         "access.enableDesc", "开关")
     item(SETTING_GROUP_SETTINGS, "access", "settings.accessControl", "access.mode", "access.mode", Icons.Rounded.Apps,
@@ -197,8 +212,6 @@ internal val SETTING_SEARCH_ENTRIES: List<SettingSearchEntry> by lazy {
         "settings.unifiedDelayHint", "测速", "统一延迟")
     item(SETTING_GROUP_SETTINGS, "settings.core", "settings.core", "core.tcpConcurrent", "settings.tcpConcurrent", Icons.Rounded.Tune,
         "settings.tcpConcurrentHint", "并发", "tcp")
-    item(SETTING_GROUP_SETTINGS, "settings.core", "settings.core", "core.dnsSettings", "settings.dnsSettings", Icons.Rounded.Tune,
-        "dns", "覆写", "nameserver")
     item(SETTING_GROUP_SETTINGS, "settings.core", "settings.core", "core.customHosts", "settings.customHosts", Icons.Rounded.Tune,
         "settings.customHostsHint", "settings.customHostsNone", "hosts", "域名")
 
@@ -224,8 +237,6 @@ internal val SETTING_SEARCH_ENTRIES: List<SettingSearchEntry> by lazy {
         "settings.onlyStatisticsProxyDesc", "流量统计")
     item(SETTING_GROUP_SETTINGS, "settings.network", "settings.network", "net.testUrl", "settings.testUrl", Icons.Rounded.VpnKey,
         "测速地址", "延迟测试", "speed test", "url")
-    item(SETTING_GROUP_SETTINGS, "settings.network", "settings.network", "net.accessControl", "settings.accessControl", Icons.Rounded.VpnKey,
-        "settings.accessControlHint", "访问控制", "分应用")
 
     page(SETTING_GROUP_SETTINGS, "dns", "settings.dnsSettings", Icons.Rounded.Dns,
         "dns", "nameserver", "DNS 设置", "覆写")
@@ -271,14 +282,6 @@ internal val SETTING_SEARCH_ENTRIES: List<SettingSearchEntry> by lazy {
         "advanced", "高级")
     item(SETTING_GROUP_SETTINGS, "settings.advanced", "settings.advanced", "advanced.reloadCore", "settings.reloadCore", Icons.Rounded.Settings,
         "settings.reloadCoreHint", "重载核心", "reload")
-    item(SETTING_GROUP_SETTINGS, "settings.advanced", "settings.advanced", "advanced.logs", "settings.logs", Icons.Rounded.Settings,
-        "settings.logsHint", "日志")
-    item(SETTING_GROUP_SETTINGS, "settings.advanced", "settings.advanced", "advanced.scripts", "settings.scripts", Icons.Rounded.Settings,
-        "settings.scriptsHint", "脚本")
-    item(SETTING_GROUP_SETTINGS, "settings.advanced", "settings.advanced", "advanced.rules", "settings.rules", Icons.Rounded.Settings,
-        "settings.rulesHint", "规则")
-    item(SETTING_GROUP_SETTINGS, "settings.advanced", "settings.advanced", "advanced.providers", "settings.providers", Icons.Rounded.Settings,
-        "settings.providersHint", "provider")
 
     page(SETTING_GROUP_SETTINGS, "settings.about", "settings.about", Icons.Rounded.Info,
         "about", "关于", "version")

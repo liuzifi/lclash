@@ -9,6 +9,15 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -41,6 +50,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lclash.app.AppGraph
@@ -73,6 +84,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+
+private const val TabMotionMillis = 200
 
 private data class TabSpec(
     val key: String,
@@ -280,11 +293,29 @@ fun LclashApp(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                             tonalElevation = 0.dp,
                         ) {
+                            val position = animateFloatAsState(
+                                targetValue = selectedTab.toFloat(),
+                                animationSpec = tween(if (settings.tabAnimation) TabMotionMillis else 0),
+                                label = "bottom-tab-position",
+                            )
+                            val accent = MaterialTheme.colorScheme.primary
+                            Row(Modifier.fillMaxWidth().drawBehind {
+                                val slot = size.width / tabs.size
+                                val center = (position.value + 0.5f) * slot
+                                val x = if (layoutDirection == LayoutDirection.Rtl) size.width - center else center
+                                val width = minOf(32.dp.toPx(), slot * 0.5f)
+                                drawRoundRect(
+                                    color = accent,
+                                    topLeft = Offset(x - width / 2, 0f),
+                                    size = Size(width, 3.dp.toPx()),
+                                    cornerRadius = CornerRadius(2.dp.toPx()),
+                                )
+                            }) {
                             tabs.forEachIndexed { index, tab ->
                                 NavigationBarItem(
                                     selected = selectedTab == index,
                                     onClick = { if (selectedTab != index) selectedTab = index },
-                                    icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                    icon = { Icon(tab.icon, contentDescription = null) },
                                     label = {
                                         Text(
                                             text = tab.label,
@@ -293,7 +324,7 @@ fun LclashApp(
                                         )
                                     },
                                     colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                         selectedTextColor = MaterialTheme.colorScheme.primary,
                                         indicatorColor = MaterialTheme.colorScheme.primaryContainer,
                                         unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -301,12 +332,15 @@ fun LclashApp(
                                     ),
                                 )
                             }
+                            }
                         }
                     }
                 }
             },
         ) { padding ->
             val destination = subScreen ?: "tab-$selectedTab"
+            val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
+            val maxSlide = with(LocalDensity.current) { 24.dp.roundToPx() }
             Surface(
                 modifier = Modifier
                     .fillMaxSize()
@@ -318,20 +352,17 @@ fun LclashApp(
                     transitionSpec = {
                         if (!settings.tabAnimation) {
                             EnterTransition.None togetherWith ExitTransition.None
-                        } else {
-                            // Drop the old page immediately and only settle the
-                            // incoming content, so previous pixels never linger
-                            // behind or double-expose during a tab switch.
-                            val forward = if (targetState.startsWith("tab-") && initialState.startsWith("tab-")) {
-                                (targetState.removePrefix("tab-").toIntOrNull() ?: 0) >=
-                                    (initialState.removePrefix("tab-").toIntOrNull() ?: 0)
-                            } else {
-                                true
-                            }
-                            (fadeIn(animationSpec = tween(140), initialAlpha = 0.86f) +
-                                slideInHorizontally(animationSpec = tween(140)) { width ->
-                                    if (forward) width / 36 else -width / 36
+                        } else if (initialState.startsWith("tab-") && targetState.startsWith("tab-")) {
+                            val delta = targetState.removePrefix("tab-").toInt() - initialState.removePrefix("tab-").toInt()
+                            val direction = if ((delta > 0) == isLtr) 1 else -1
+                            // Keep only the incoming page visible to avoid overlapping list text.
+                            (fadeIn(tween(150), initialAlpha = 0.68f) +
+                                slideInHorizontally(tween(TabMotionMillis, easing = LinearOutSlowInEasing)) { width ->
+                                    direction * minOf(width / 16, maxSlide)
                                 }).togetherWith(ExitTransition.None)
+                        } else {
+                            (fadeIn(tween(140), initialAlpha = 0.86f) +
+                                slideInHorizontally(tween(140)) { it / 36 }).togetherWith(ExitTransition.None)
                         }
                     },
                     label = "application-tab",
@@ -369,9 +400,7 @@ fun LclashApp(
                             }
                             else -> SettingsScreen(
                                 page = route, focusAnchor = focusAnchor, onBack = ::back,
-                                onOpenScripts = { child("scripts") }, onOpenRules = { child("rules") },
-                                onOpenAccessControl = { child("access") }, onOpenLogs = { child("logs") },
-                                onOpenDns = { child("dns") }, onOpenProviders = { child("providers") },
+                                onOpen = ::child,
                             )
                         }
                     }

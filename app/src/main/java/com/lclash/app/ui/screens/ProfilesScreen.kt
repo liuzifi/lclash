@@ -25,7 +25,6 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.LaunchedEffect
-import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -80,7 +79,7 @@ import com.lclash.app.data.ScriptItem
 import com.lclash.app.ui.LocalStrings
 import com.lclash.app.ui.components.AppCard
 import com.lclash.app.ui.components.AppModalBottomSheet
-import com.lclash.app.ui.components.ScreenHeader
+import com.lclash.app.ui.components.SearchableHeader
 import com.lclash.app.ui.components.formatBytes
 import com.lclash.app.ui.components.formatDateTime
 import com.lclash.app.util.QrUtils
@@ -126,9 +125,6 @@ fun ProfilesScreen(
             listState.animateScrollToItem(index)
             locate = false
         }
-    }
-    BackHandler(searching) {
-        if (searching) { searching = false; query = "" }
     }
     var editingProfile by remember { mutableStateOf<Profile?>(null) }
     var deletingProfile by remember { mutableStateOf<Profile?>(null) }
@@ -210,38 +206,20 @@ fun ProfilesScreen(
         }
     }
 
-    val qrLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-    ) { uri: Uri? ->
-        if (uri != null) {
-            scope.launch {
-                val text = withContext(Dispatchers.IO) { QrUtils.decodeImage(context, uri) }
-                if (text.isNullOrBlank()) {
-                    repository.postMessage(strings["qr.notFound"])
-                } else {
-                    importLinkOrYaml(text, strings["profiles.scanQr"])
-                }
-            }
-        }
-    }
-
     val scanLauncher = rememberLauncherForActivityResult(QrScanContract()) { contents ->
         if (!contents.isNullOrBlank()) importLinkOrYaml(contents, strings["profiles.scanQrCamera"])
     }
 
     Box(Modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxSize()) {
-        ScreenHeader(
+        SearchableHeader(
             title = strings["profiles.title"],
+            searching = searching,
+            onSearchingChange = { searching = it },
+            query = query,
+            onQueryChange = { query = it },
             actions = {
-                IconButton(onClick = { searching = !searching; query = "" }) {
-                    Icon(Icons.Rounded.Search, strings["profiles.search"])
-                }
-                IconButton(onClick = {
-                    query = ""
-                    searching = false
-                    locate = true
-                }) { Icon(Icons.Rounded.MyLocation, strings["profiles.locate"]) }
+                IconButton(onClick = { locate = true }) { Icon(Icons.Rounded.MyLocation, strings["profiles.locate"]) }
                 IconButton(onClick = ::updateAll, enabled = !updatingAll && updatingId == null) {
                     if (updatingAll) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     else Icon(Icons.Rounded.Sync, strings["profiles.updateAll"])
@@ -252,19 +230,11 @@ fun ProfilesScreen(
             },
         )
 
-        if (searching) {
-            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                singleLine = true, shape = MaterialTheme.shapes.extraLarge,
-                placeholder = { Text(strings["profiles.search"]) },
-                trailingIcon = { IconButton(onClick = { query = ""; searching = false }) { Icon(Icons.Rounded.Close, strings["common.close"]) } })
-        }
-
         if (addMenu) AppModalBottomSheet(onDismissRequest = { addMenu = false }) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
                 Text(strings["profiles.add"], Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge)
                 val options = listOf(
                     "profiles.scanQrCamera" to Icons.Rounded.QrCodeScanner,
-                    "profiles.scanQr" to Icons.Rounded.PhotoLibrary,
                     "profiles.fromFile" to Icons.Rounded.Folder,
                     "profiles.fromClipboard" to Icons.Rounded.ContentPaste,
                     "profiles.addUrl" to Icons.Rounded.Link,
@@ -280,7 +250,6 @@ fun ProfilesScreen(
                         addMenu = false
                         when (label) {
                             "profiles.scanQrCamera" -> scanLauncher.launch(Unit)
-                            "profiles.scanQr" -> qrLauncher.launch(arrayOf("image/*"))
                             "profiles.fromFile" -> fileLauncher.launch(arrayOf("*/*"))
                             "profiles.addUrl", "profiles.addLocal" -> { localEditor = label == "profiles.addLocal"; showAddDialog = true }
                             else -> {

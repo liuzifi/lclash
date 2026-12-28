@@ -16,6 +16,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
@@ -26,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 
 private val LightColors = lightColorScheme(
+    surfaceTint = Color(0xFF1F5BD8),
     primary = Color(0xFF1F5BD8),
     onPrimary = Color(0xFFFFFFFF),
     primaryContainer = Color(0xFFDCE6FF),
@@ -64,6 +66,7 @@ private val LightColors = lightColorScheme(
 )
 
 private val DarkColors = darkColorScheme(
+    surfaceTint = Color(0xFFAEC6FF),
     primary = Color(0xFFAEC6FF),
     onPrimary = Color(0xFF062B6E),
     primaryContainer = Color(0xFF254A99),
@@ -100,6 +103,52 @@ private val DarkColors = darkColorScheme(
     surfaceContainerHigh = Color(0xFF1F2A3C),
     surfaceContainerHighest = Color(0xFF29364A),
 )
+
+internal enum class Palette(val id: String, val day: Color, val night: Color) {
+    Blue("blue", LightColors.primary, DarkColors.primary),
+    Zinc("zinc", Color(0xFF27272A), Color(0xFFE4E4E7)),
+    Emerald("emerald", Color(0xFF047857), Color(0xFF6EE7B7)),
+    Violet("violet", Color(0xFF6D28D9), Color(0xFFC4B5FD)),
+    Rose("rose", Color(0xFFBE185D), Color(0xFFF9A8D4)),
+    Amber("amber", Color(0xFF92400E), Color(0xFFFCD34D));
+
+    val light by lazy { scheme(false) }
+    val dark by lazy { scheme(true) }
+
+    private fun scheme(dark: Boolean): androidx.compose.material3.ColorScheme {
+        val base = if (dark) DarkColors else LightColors
+        if (this == Blue) return base
+        val accent = if (dark) night else day
+        val paper = if (dark) Color(0xFF101012) else Color.White
+        val ink = if (dark) Color(0xFFFAFAFA) else Color(0xFF18181B)
+        fun tone(amount: Float) = accent.copy(alpha = amount).compositeOver(paper)
+        fun neutral(amount: Float) = ink.copy(alpha = amount).compositeOver(tone(0.025f))
+        return base.copy(
+            primary = accent, onPrimary = paper, surfaceTint = accent,
+            primaryContainer = tone(0.17f), onPrimaryContainer = ink,
+            secondary = neutral(0.78f), onSecondary = paper,
+            secondaryContainer = tone(0.11f), onSecondaryContainer = ink,
+            tertiary = accent.copy(alpha = 0.72f).compositeOver(ink), onTertiary = paper,
+            tertiaryContainer = tone(0.22f), onTertiaryContainer = ink,
+            background = tone(0.05f), onBackground = ink,
+            surface = tone(0.025f), onSurface = ink,
+            surfaceVariant = neutral(0.09f), onSurfaceVariant = neutral(0.72f),
+            outline = neutral(0.55f), outlineVariant = neutral(0.17f),
+            inversePrimary = if (dark) day else night,
+            inverseSurface = ink, inverseOnSurface = paper,
+            surfaceDim = if (dark) paper else neutral(0.12f),
+            surfaceBright = if (dark) neutral(0.16f) else paper,
+            surfaceContainerLowest = paper,
+            surfaceContainerLow = if (dark) neutral(0.03f) else paper,
+            surfaceContainer = neutral(0.05f), surfaceContainerHigh = neutral(0.08f),
+            surfaceContainerHighest = neutral(0.12f),
+        )
+    }
+
+    companion object {
+        fun resolve(id: String) = entries.firstOrNull { it.id == id } ?: Blue
+    }
+}
 
 private val AppTypography = Typography().copy(
     headlineLarge = TextStyle(
@@ -164,6 +213,7 @@ private val AppShapes = Shapes(
 fun LclashTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = false,
+    palette: String = "blue",
     content: @Composable () -> Unit,
 ) {
     val colorScheme = when {
@@ -172,8 +222,8 @@ fun LclashTheme(
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
 
-        darkTheme -> DarkColors
-        else -> LightColors
+        darkTheme -> Palette.resolve(palette).dark
+        else -> Palette.resolve(palette).light
     }
     val view = LocalView.current
     val context = LocalContext.current

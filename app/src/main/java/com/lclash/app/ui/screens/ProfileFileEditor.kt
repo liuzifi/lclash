@@ -148,20 +148,40 @@ private fun OutlineSheet(text: String, close: () -> Unit, jump: (Int) -> Unit) {
             jump(offset)
         }
     }
-    AppModalBottomSheet(onDismissRequest = close, sheetState = sheetState) {
-        Column(Modifier.fillMaxHeight(.7f).padding(horizontal = 16.dp)) {
+    val colors = MaterialTheme.colorScheme
+    AppModalBottomSheet(onDismissRequest = close, sheetState = sheetState, containerColor = colors.background) {
+        Column(Modifier.fillMaxHeight(.7f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(Icons.Rounded.AccountTree, null, tint = colors.primary)
+                Text(s["editor.outline"], Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, color = colors.onBackground)
+                IconButton(onClick = close) { Icon(Icons.Rounded.Close, s["common.close"], tint = colors.onSurfaceVariant) }
+            }
             OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
-                leadingIcon = { Icon(Icons.Rounded.Search, null) }, label = { Text(s["editor.outline"] + " · " + s["common.search"]) })
+                shape = MaterialTheme.shapes.small,
+                leadingIcon = { Icon(Icons.Rounded.Search, null, tint = colors.primary) },
+                placeholder = { Text(s["common.search"]) },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = colors.surfaceContainerLow, unfocusedContainerColor = colors.surfaceContainerLow,
+                    focusedBorderColor = colors.primary, unfocusedBorderColor = colors.outlineVariant,
+                    focusedTextColor = colors.onSurface, unfocusedTextColor = colors.onSurface,
+                ))
             when {
                 filtered == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                filtered.isEmpty() -> Text(s["common.noneFound"], Modifier.padding(16.dp))
-                else -> LazyColumn {
+                filtered.isEmpty() -> Text(s["common.noneFound"], Modifier.padding(16.dp), color = colors.onSurfaceVariant)
+                else -> LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp)) {
                     items(filtered, key = { it.line }) { item ->
-                        Row(Modifier.fillMaxWidth().clickable { select(item.offset) }.heightIn(min = 48.dp)
-                            .padding(start = if (item.top || query.isNotBlank()) 0.dp else 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(item.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                style = if (item.top) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium)
-                            Text(item.line.toString(), Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodySmall)
+                        Surface(onClick = { select(item.offset) }, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            shape = MaterialTheme.shapes.small,
+                            color = if (item.top) colors.primaryContainer else colors.surfaceContainerLow,
+                            contentColor = if (item.top) colors.onPrimaryContainer else colors.onSurface) {
+                            Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                if (!item.top && query.isBlank()) Spacer(Modifier.width(16.dp))
+                                Text(item.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    style = if (item.top) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium)
+                                Text(item.line.toString(), Modifier.padding(start = 12.dp), style = MaterialTheme.typography.labelMedium,
+                                    color = if (item.top) colors.onPrimaryContainer else colors.onSurfaceVariant)
+                            }
                         }
                     }
                 }

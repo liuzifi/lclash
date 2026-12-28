@@ -2,7 +2,6 @@ package com.lclash.app.ui.screens
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -74,7 +73,7 @@ import com.lclash.app.ui.LocalStrings
 import com.lclash.app.ui.Strings
 import com.lclash.app.ui.components.AppCard
 import com.lclash.app.ui.components.AppModalBottomSheet
-import com.lclash.app.ui.components.ScreenHeader
+import com.lclash.app.ui.components.SearchableHeader
 import com.lclash.app.ui.components.delayColor
 import com.lclash.core.CoreBridge
 import kotlinx.coroutines.Dispatchers
@@ -115,7 +114,6 @@ fun ProxiesScreen(
     var showSettings by remember { mutableStateOf(false) }
     var locate by remember { mutableStateOf(false) }
     val expanded = remember(settings.activeProfileId) { mutableStateMapOf<String, Boolean>() }
-    BackHandler(search) { search = false; query = "" }
     var menu by remember { mutableStateOf(false) }
 
     suspend fun refresh() {
@@ -201,11 +199,14 @@ fun ProxiesScreen(
         }
     }
     Column(modifier = Modifier.fillMaxSize()) {
-        ScreenHeader(
+        SearchableHeader(
             title = strings["proxies.title"],
+            searching = search,
+            onSearchingChange = { search = it },
+            query = query,
+            onQueryChange = { query = it },
             actions = {
-                IconButton(onClick = { search = !search; query = "" }) { Icon(if (search) Icons.Rounded.Close else Icons.Rounded.Search, strings[if (search) "common.close" else "common.search"]) }
-                IconButton(enabled = availableGroups.isNotEmpty(), onClick = { search = false; query = ""; locate = true }) { Icon(Icons.Rounded.Adjust, strings["proxies.locate"]) }
+                IconButton(enabled = availableGroups.isNotEmpty(), onClick = { locate = true }) { Icon(Icons.Rounded.Adjust, strings["proxies.locate"]) }
                 IconButton(onClick = { showSettings = true }) { Icon(Icons.Rounded.Tune, strings["settings.title"]) }
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, strings["tools.more"]) }
@@ -219,15 +220,6 @@ fun ProxiesScreen(
         )
 
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (search) OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            singleLine = true, shape = MaterialTheme.shapes.extraLarge, placeholder = { Text(strings["common.search"]) },
-            leadingIcon = { Icon(Icons.Rounded.Search, null) },
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-            ))
         val visible = remember(availableGroups, query, sort, delays) {
             availableGroups.map { group ->
                 val nodes = group.options.filter { it.name.contains(query.trim(), true) || it.type.contains(query.trim(), true) }

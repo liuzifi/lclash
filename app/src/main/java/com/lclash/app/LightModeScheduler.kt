@@ -1,11 +1,12 @@
 package com.lclash.app
 
 import android.app.Activity
+import android.app.AlarmManager
 import android.app.Application
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import com.lclash.app.data.AppSettings
+import android.os.SystemClock
 
 /**
  * Mirrors FlClash's LightModeScheduler:
@@ -15,22 +16,15 @@ import com.lclash.app.data.AppSettings
  */
 internal class LightModeScheduler(
     private val app: Application,
-    private val readSetting: () -> AppSettings,
-    private val isCoreRunning: () -> Boolean,
-    private val enter: () -> Unit,
+    delayMinutes: () -> Int?,
+    isCoreRunning: () -> Boolean,
+    enter: () -> Unit,
 ) : Application.ActivityLifecycleCallbacks {
     private val handler = Handler(Looper.getMainLooper())
-    private var startedActivities = 0
-    private var scheduled = false
-    private var entering = false
-
-    private val fire = Runnable {
-        scheduled = false
-        val setting = readSetting()
-        if (!setting.lightMode || !isCoreRunning()) return@Runnable
-        entering = true
-        enter()
-    }
+    private val countdown = LightModeCountdown(delayMinutes, isCoreRunning, enter)
+    private val alarms = app.getSystemService(AlarmManager::class.java)
+    private var alarm: AlarmManager.OnAlarmListener? = null
+    private var fallback: Runnable? = null
 
     fun start() {
         app.registerActivityLifecycleCallbacks(this)
@@ -38,31 +32,43 @@ internal class LightModeScheduler(
 
     fun stop() {
         app.unregisterActivityLifecycleCallbacks(this)
+        countdown.clear()
         cancel()
     }
 
-    private fun schedule() {
-        if (scheduled || entering) return
-        val setting = readSetting()
-        if (!setting.lightMode) return
-        scheduled = true
-        handler.postDelayed(fire, setting.lightModeDelayMinutes * 60_000L)
+    private fun schedule(delay: Long, fire: () -> Unit) {
+        // Count time asleep without waking the device. Keep a handler backup for
+        // systems that restrict or discard listener alarms in the background.
+        val task = Runnable { fire() }
+        fallback = task
+        handler.postDelayed(task, delay)
+        val listener = AlarmManager.OnAlarmListener {
+            handler.removeCallbacks(task)
+            fire()
+        }
+        try {
+            alarms?.setExact(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + delay,
+                "lclash:light-mode", listener, handler)
+            alarm = listener
+        } catch (_: SecurityException) {
+            // The handler still works without exact alarm access.
+        }
     }
 
     private fun cancel() {
-        if (!scheduled) return
-        handler.removeCallbacks(fire)
-        scheduled = false
+        alarm?.let { alarms?.cancel(it) }
+        alarm = null
+        fallback?.let { handler.removeCallbacks(it) }
+        fallback = null
     }
 
     override fun onActivityStarted(activity: Activity) {
-        startedActivities += 1
-        if (startedActivities == 1) cancel()
+        countdown.started(activity)
+        cancel()
     }
 
     override fun onActivityStopped(activity: Activity) {
-        startedActivities = (startedActivities - 1).coerceAtLeast(0)
-        if (startedActivities == 0) schedule()
+        countdown.stopped(activity, ::schedule)
     }
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit

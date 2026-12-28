@@ -16,7 +16,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lclash.app.service.RunState
 import com.lclash.app.ui.LclashApp
 import com.lclash.app.ui.theme.LclashTheme
-import kotlinx.coroutines.flow.map
 
 class MainActivity : ComponentActivity() {
     private var incomingLink by mutableStateOf<String?>(null)
@@ -27,9 +26,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         lightModeScheduler = LightModeScheduler(
             app = application,
-            readSetting = { AppGraph.repository.settings.value },
+            delayMinutes = { AppGraph.repository.settings.value.run { lightModeDelayMinutes.takeIf { lightMode } } },
             isCoreRunning = { AppGraph.controller.runState.value == RunState.STARTED },
-            enter = { finishAndRemoveTask() },
+            enter = { if (!isFinishing && !isDestroyed && !isChangingConfigurations) finishAndRemoveTask() },
         ).also { it.start() }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
@@ -40,15 +39,13 @@ class MainActivity : ComponentActivity() {
         }
         handleIntent(intent)
         setContent {
-            val darkMode by AppGraph.repository.settings
-                .map { it.darkMode }
-                .collectAsStateWithLifecycle(initialValue = "system")
-            val darkTheme = when (darkMode) {
+            val settings by AppGraph.repository.settings.collectAsStateWithLifecycle()
+            val darkTheme = when (settings.darkMode) {
                 "dark" -> true
                 "light" -> false
                 else -> androidx.compose.foundation.isSystemInDarkTheme()
             }
-            LclashTheme(darkTheme = darkTheme) {
+            LclashTheme(darkTheme = darkTheme, palette = settings.palette) {
                 LclashApp(
                     incomingLink = incomingLink,
                     onConsumeLink = { incomingLink = null },

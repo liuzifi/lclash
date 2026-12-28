@@ -89,7 +89,6 @@ import com.lclash.app.ui.components.SectionCard
 import com.lclash.app.ui.components.SettingAnchor
 import com.lclash.app.ui.components.SwitchRow
 import com.lclash.app.ui.components.formatBytes
-import com.lclash.service.AccessControlMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -101,13 +100,21 @@ fun ToolsScreen(open: (String) -> Unit) {
     val searching = query.isNotBlank()
     val visibleByGroup = remember(query, strings) {
         if (!searching) {
-            SETTING_SEARCH_ENTRIES.filter { it.anchor == null }.groupBy { it.group }
+            mapOf(
+                SETTING_GROUP_MORE to moreTools.map { toolPages.getValue(it) },
+                SETTING_GROUP_SETTINGS to toolMenus.keys.map { toolPages.getValue(it) },
+            )
         } else {
             SETTING_SEARCH_ENTRIES
                 .mapNotNull { entry -> entry.matchScore(strings, query)?.let { entry to it } }
                 .sortedByDescending { it.second }
                 .map { it.first }
-                .groupBy { it.group }
+                .groupBy { entry ->
+                    if (entry.page in moreTools) SETTING_GROUP_MORE else {
+                        val parent = toolMenus.entries.first { entry.page == it.key || entry.page in it.value }.key
+                        toolPages.getValue(parent).pageTitleKey
+                    }
+                }
         }
     }
     Column(Modifier.fillMaxSize()) {
@@ -135,8 +142,7 @@ fun ToolsScreen(open: (String) -> Unit) {
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             var found = false
-            for (heading in listOf(SETTING_GROUP_MORE, SETTING_GROUP_SETTINGS)) {
-                val matches = visibleByGroup[heading].orEmpty()
+            for ((heading, matches) in visibleByGroup) {
                 if (matches.isEmpty()) continue
                 found = true
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -178,7 +184,7 @@ fun ToolsScreen(open: (String) -> Unit) {
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
                                         )
-                                        if (entry.anchor != null) {
+                                        if (entry.anchor != null && entry.pageTitleKey != heading) {
                                             Text(
                                                 text = entry.pageTitle(strings),
                                                 style = MaterialTheme.typography.bodySmall,
@@ -222,12 +228,7 @@ fun SettingsScreen(
     page: String,
     focusAnchor: String? = null,
     onBack: () -> Unit,
-    onOpenScripts: () -> Unit,
-    onOpenRules: () -> Unit,
-    onOpenAccessControl: () -> Unit,
-    onOpenLogs: () -> Unit,
-    onOpenDns: () -> Unit,
-    onOpenProviders: () -> Unit,
+    onOpen: (String) -> Unit,
 ) {
     val strings = LocalStrings.current
     val context = LocalContext.current
@@ -325,7 +326,7 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // ----------------------------------------------------- general
-            if (page == "settings.general") SectionCard {
+            if (page == "settings.general") SectionCard(contentSpacing = 16.dp) {
                 SettingAnchor("general.theme", focusAnchor) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
@@ -343,6 +344,9 @@ fun SettingsScreen(
                             onSelect = { value -> update { it.copy(darkMode = value) } },
                         )
                     }
+                }
+                SettingAnchor("general.palette", focusAnchor) {
+                    PalettePicker(settings.palette) { value -> update { it.copy(palette = value) } }
                 }
                 SettingAnchor("general.language", focusAnchor) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -556,13 +560,6 @@ fun SettingsScreen(
                         onClick = { editingTestUrl = true },
                     )
                 }
-                SettingAnchor("net.accessControl", focusAnchor) {
-                    ClickRow(
-                        title = strings["settings.accessControl"],
-                        subtitle = accessControlSummary(settings, strings),
-                        onClick = onOpenAccessControl,
-                    )
-                }
                 Text(
                     text = strings["settings.networkHint"],
                     style = MaterialTheme.typography.bodySmall,
@@ -620,13 +617,6 @@ fun SettingsScreen(
                         },
                     )
                 }
-                SettingAnchor("core.dnsSettings", focusAnchor) {
-                    ClickRow(
-                        title = strings["settings.dnsSettings"],
-                        subtitle = if (settings.overrideDns) strings["common.enabled"] else strings["dns.notApplied"],
-                        onClick = onOpenDns,
-                    )
-                }
                 SettingAnchor("core.customHosts", focusAnchor) {
                     ClickRow(
                         title = strings["settings.customHosts"],
@@ -643,27 +633,20 @@ fun SettingsScreen(
                 }
             }
 
-            // ----------------------------------------------------- overrides
-            if (page == "settings.advanced") SectionCard {
-                SettingAnchor("advanced.scripts", focusAnchor) {
+            val children = toolMenus[page].orEmpty()
+            if (children.isNotEmpty()) SectionCard {
+                children.forEach { route ->
+                    val entry = toolPages.getValue(route)
                     ClickRow(
-                        title = strings["settings.scripts"],
-                        subtitle = strings["settings.scriptsHint"],
-                        onClick = onOpenScripts,
-                    )
-                }
-                SettingAnchor("advanced.rules", focusAnchor) {
-                    ClickRow(
-                        title = strings["settings.rules"],
-                        subtitle = strings["settings.rulesHint"],
-                        onClick = onOpenRules,
-                    )
-                }
-                SettingAnchor("advanced.providers", focusAnchor) {
-                    ClickRow(
-                        title = strings["settings.providers"],
-                        subtitle = strings["settings.providersHint"],
-                        onClick = onOpenProviders,
+                        title = entry.title(strings),
+                        subtitle = when (route) {
+                            "dns" -> if (settings.overrideDns) strings["common.enabled"] else strings["dns.notApplied"]
+                            "logs", "scripts", "rules", "providers" -> strings["${entry.titleKey}Hint"]
+                            else -> null
+                        },
+                        leading = { Icon(entry.icon, null, tint = MaterialTheme.colorScheme.primary) },
+                        trailing = { Icon(Icons.Rounded.ChevronRight, null) },
+                        onClick = { onOpen(route) },
                     )
                 }
             }
@@ -1057,13 +1040,6 @@ fun SettingsScreen(
                         },
                     )
                 }
-                SettingAnchor("advanced.logs", focusAnchor) {
-                    ClickRow(
-                        title = strings["settings.logs"],
-                        subtitle = strings["settings.logsHint"],
-                        onClick = onOpenLogs,
-                    )
-                }
             }
 
             // ----------------------------------------------------- about
@@ -1310,14 +1286,6 @@ private fun MultilineInputDialog(
     )
 }
 
-private fun accessControlSummary(settings: AppSettings, strings: com.lclash.app.ui.Strings): String {
-    if (!settings.accessControlEnable) return strings["common.disabled"]
-    return when (AccessControlMode.fromWire(settings.accessControlMode)) {
-        AccessControlMode.ACCEPT_SELECTED -> strings["access.acceptSelected"]
-        AccessControlMode.REJECT_SELECTED -> strings["access.rejectSelected"]
-    }
-}
-
 @Composable
 private fun ChoiceChips(
     options: List<Pair<String, String>>,
@@ -1333,7 +1301,7 @@ private fun ChoiceChips(
         options.forEach { (value, label) ->
             FilterChip(
                 selected = selected == value,
-                onClick = { onSelect(value) },
+                onClick = { if (value != selected) onSelect(value) },
                 label = { Text(label) },
                 shape = MaterialTheme.shapes.small,
                 colors = FilterChipDefaults.filterChipColors(

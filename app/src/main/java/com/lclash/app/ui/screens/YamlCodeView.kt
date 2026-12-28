@@ -16,11 +16,14 @@ import android.text.TextUtils
 import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
+import android.view.GestureDetector
+import android.view.ViewConfiguration
 import android.view.MotionEvent
 import android.view.ViewTreeObserver
 import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import android.widget.OverScroller
 import kotlin.math.abs
 
 internal data class EditorColors(val ink: Int, val muted: Int, val key: Int, val value: Int,
@@ -53,6 +56,22 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
     private var notifyPending = false
     private var scrolling = false
     private var scrollAnimator: ValueAnimator? = null
+    private val momentum = OverScroller(context).apply {
+        setFriction(ViewConfiguration.getScrollFriction() * 0.65f)
+    }
+    private var dragStartY = 0
+    private var singlePointer = false
+    private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
+            // Let EditText handle taps, horizontal pans and selection drags.
+            if (!singlePointer || hasSelection() || scrollY == dragStartY || abs(velocityY) <= abs(velocityX)) return false
+            val speed = (-velocityY * 1.2f).toInt()
+            if (!canScrollVertically(speed)) return false
+            momentum.fling(0, scrollY, 0, speed, 0, 0, 0, maxScrollY())
+            postInvalidateOnAnimation()
+            return true
+        }
+    })
     private var flashAnimator: ValueAnimator? = null
     private var flashStart = -1
     private var flashEnd = -1
@@ -105,6 +124,7 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
                 }
                 override fun afterTextChanged(s: Editable) {
                     if (internalChange) return
+                    momentum.forceFinished(true)
                     if (newline >= 0) {
                         val indent = indentation(s, newline)
                         if (indent.isNotEmpty()) {
@@ -232,8 +252,25 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) cancelScrollAnimation()
-        return super.onTouchEvent(event)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                cancelScrollAnimation()
+                dragStartY = scrollY
+                singlePointer = true
+            }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> singlePointer = false
+        }
+        val handled = super.onTouchEvent(event)
+        gestures.onTouchEvent(event)
+        return handled
+    }
+
+    override fun computeScroll() {
+        super.computeScroll()
+        if (momentum.computeScrollOffset()) {
+            scrollTo(scrollX, momentum.currY.coerceIn(0, maxScrollY()))
+            postInvalidateOnAnimation()
+        }
     }
 
     override fun onScrollChanged(horizontal: Int, vertical: Int, oldHorizontal: Int, oldVertical: Int) {
@@ -261,8 +298,8 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
         handler.removeCallbacks(rehighlightTask)
         handler.removeCallbacks(notifyTask)
         handler.removeCallbacks(scrollSettleTask)
-        scrollAnimator?.cancel()
-        scrollAnimator = null
+        cancelScrollAnimation()
+        scrolling = false
         flashAnimator?.cancel()
         flashAnimator = null
         super.onDetachedFromWindow()
@@ -292,6 +329,7 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
     }
 
     private fun cancelScrollAnimation() {
+        momentum.forceFinished(true)
         scrollAnimator?.cancel()
         scrollAnimator = null
     }

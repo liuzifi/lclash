@@ -12,6 +12,8 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -30,6 +32,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -130,8 +133,9 @@ fun DashboardScreen(
                 IconButton(onClick = { editing = true }) { Icon(Icons.Rounded.Edit, strings["dash.edit"]) }
             })
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-                val panels = if (maxWidth >= 840.dp) 2 else 1
-                val paired = maxWidth >= 320.dp
+                val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+                val panels = if (maxWidth >= 840.dp * fontScale) 2 else 1
+                val paired = maxWidth >= 344.dp * fontScale
                 val rows = remember(panels, paired, settings.dashboardCards) {
                     dashboardPanels(settings.dashboardCards, paired).chunked(panels)
                 }
@@ -140,7 +144,9 @@ fun DashboardScreen(
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, maxLines = 4, overflow = TextOverflow.Ellipsis) }
                     for (row in rows) {
                         DashboardRow(row) { id, tileModifier, wide ->
-                                if (id == "favorites") {
+                                if (id == "network" || id == "lan") {
+                                    NetworkTile(id == "lan", ipRefreshKey, tileModifier)
+                                } else if (id == "favorites") {
                                     FavoriteNodesTile(
                                         settings = settings,
                                         state = runState,
@@ -152,8 +158,6 @@ fun DashboardScreen(
                                     "profile" -> Icons.Rounded.Article
                                     "speed" -> Icons.Rounded.ShowChart
                                     "mode", "wideMode" -> Icons.Rounded.CallSplit
-                                    "network" -> Icons.Rounded.Public
-                                    "lan" -> Icons.Rounded.Lan
                                     "vpn" -> Icons.Rounded.VpnKey
                                     "add" -> Icons.Rounded.Add
                                     "favorites" -> Icons.Rounded.Star
@@ -171,7 +175,7 @@ fun DashboardScreen(
                                     title = titles.getValue(id),
                                     icon = icon,
                                     modifier = tileModifier,
-                                    compact = id in compactCards,
+                                    compact = id in compactCards || id == "mode",
                                     onClick = onTileClick,
                                 ) {
                                     when (id) {
@@ -207,17 +211,27 @@ fun DashboardScreen(
                                                     } finally { changing = false }
                                                 }
                                             }
-                                            if (id == "wideMode") Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            if (id == "wideMode" || wide) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 for (mode in modes) FilterChip(selected == mode, { switch(mode) }, { Text(strings["dash.$mode"]) }, enabled = !changing && !busy)
-                                            } else for (mode in modes) {
-                                                Row(Modifier.fillMaxWidth().weight(1f).heightIn(min = 48.dp).clickable(enabled = !changing && !busy) { switch(mode) }, verticalAlignment = Alignment.CenterVertically) {
-                                                    RadioButton(selected == mode, null)
-                                                    Text(strings["dash.$mode"], Modifier.padding(start = 8.dp))
+                                            } else Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                for (mode in modes) {
+                                                    val active = selected == mode
+                                                    val colors = MaterialTheme.colorScheme
+                                                    Row(
+                                                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(MaterialTheme.shapes.small)
+                                                            .background(if (active) colors.primaryContainer else Color.Transparent)
+                                                            .selectable(active, enabled = !changing && !busy, role = Role.RadioButton) { switch(mode) }
+                                                            .padding(horizontal = 8.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    ) {
+                                                        RadioButton(active, null, enabled = !changing && !busy)
+                                                        Text(strings["dash.$mode"], style = MaterialTheme.typography.titleSmall,
+                                                            color = if (active) colors.onPrimaryContainer else colors.onSurface)
+                                                    }
                                                 }
                                             }
                                         }
-                                        "network" -> NetworkTile(local = false, refreshKey = ipRefreshKey)
-                                        "lan" -> NetworkTile(local = true, refreshKey = ipRefreshKey)
                                         "vpn" -> Row(verticalAlignment = Alignment.CenterVertically) {
                                             Text(strings["dash.state.${runState.name.lowercase()}"], Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                                             Switch(started, { if (it) onStart() else onStop() }, enabled = !busy)
@@ -452,7 +466,7 @@ fun DashboardScreen(
 }
 
 @Composable
-private fun NetworkTile(local: Boolean, refreshKey: Any?) {
+private fun NetworkTile(local: Boolean, refreshKey: Any?, modifier: Modifier) {
     val strings = LocalStrings.current
     var request by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(false) }
@@ -512,34 +526,34 @@ private fun NetworkTile(local: Boolean, refreshKey: Any?) {
         loading -> "—"
         else -> if (local) strings["dash.noNetwork"] else strings["dash.check"]
     }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
+    val colors = MaterialTheme.colorScheme
+    val isAddress = value.isNotBlank() && value != strings["dash.offline"]
+    AppCard(modifier = modifier, onClick = if (loading) null else ({ request++ })) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(if (local) Icons.Rounded.Lan else Icons.Rounded.Public, null, Modifier.size(18.dp), tint = colors.primary)
+                Text(strings[if (local) "dash.lan" else "dash.network"], Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+                if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                else Icon(Icons.Rounded.Refresh, strings["common.refresh"], Modifier.size(18.dp), tint = colors.primary)
+            }
             Text(
                 text = display,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.clickable(enabled = !loading) { request++ },
+                style = when {
+                    !isAddress -> MaterialTheme.typography.bodyMedium
+                    ':' in display || display.lineSequence().any { it.length > 13 } -> MaterialTheme.typography.titleMedium
+                    else -> MaterialTheme.typography.titleLarge
+                },
+                color = if (isAddress) colors.onSurface else colors.onSurfaceVariant,
             )
             if (meta.isNotBlank()) {
                 Text(
                     text = meta,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.onSurfaceVariant,
                 )
-            }
-        }
-        if (loading) {
-            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-            Spacer(Modifier.width(6.dp))
-        } else {
-            IconButton(onClick = { request++ }, modifier = Modifier.size(30.dp)) {
-                Icon(Icons.Rounded.Refresh, strings["common.refresh"], Modifier.size(16.dp))
             }
         }
     }
@@ -907,7 +921,9 @@ private fun DashboardRow(row: List<DashboardPanel>, tile: @Composable (String, M
             Row(Modifier.weight(1f).height(IntrinsicSize.Min), horizontalArrangement = gap) {
                 for (stack in listOf(panel.left, panel.right)) {
                     if (stack.isEmpty()) continue
-                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = gap) {
+                    val besideMode = panel.left.first() == "mode" || panel.right.firstOrNull() == "mode"
+                    val weight = if (besideMode && stack.any { it == "network" || it == "lan" }) 1.5f else 1f
+                    Column(Modifier.weight(weight).fillMaxHeight(), verticalArrangement = gap) {
                         for (id in stack) key(id) {
                             tile(id, Modifier.fillMaxWidth().weight(1f), panel.right.isEmpty())
                         }

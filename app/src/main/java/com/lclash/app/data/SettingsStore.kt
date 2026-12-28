@@ -45,6 +45,7 @@ object UserAgentPresets {
 data class AppSettings(
     val activeProfileId: Long = 0L,
     val darkMode: String = "system",
+    val palette: String = "blue",
     val language: String = "system",
     val vpnEnable: Boolean = true,
     val autoRun: Boolean = false,
@@ -144,6 +145,7 @@ class SettingsStore(context: Context) {
     fun encode(s: AppSettings): JSONObject = JSONObject().apply {
         put("activeProfileId", s.activeProfileId)
         put("darkMode", s.darkMode)
+        put("palette", s.palette)
         put("language", s.language)
         put("vpnEnable", s.vpnEnable)
         put("autoRun", s.autoRun)
@@ -280,6 +282,7 @@ class SettingsStore(context: Context) {
         return AppSettings(
             activeProfileId = json.optLong("activeProfileId", defaults.activeProfileId),
             darkMode = json.optString("darkMode", defaults.darkMode),
+            palette = json.optString("palette", defaults.palette),
             language = json.optString("language", defaults.language),
             vpnEnable = json.optBoolean("vpnEnable", defaults.vpnEnable),
             autoRun = json.optBoolean("autoRun", defaults.autoRun),
