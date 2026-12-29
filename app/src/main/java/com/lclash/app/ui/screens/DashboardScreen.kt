@@ -9,7 +9,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -139,7 +140,7 @@ fun DashboardScreen(
                 val rows = remember(panels, paired, settings.dashboardCards) {
                     dashboardPanels(settings.dashboardCards, paired).chunked(panels)
                 }
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = if (paired) 12.dp else 16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, maxLines = 4, overflow = TextOverflow.Ellipsis) }
                     for (row in rows) {
@@ -180,16 +181,25 @@ fun DashboardScreen(
                                 ) {
                                     when (id) {
                                         "profile" -> {
-                                            Text(active?.label ?: strings["dash.noProfile"], style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(active?.url?.let { android.net.Uri.parse(it).host } ?: strings["profiles.local"], style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text(active?.label ?: strings["dash.noProfile"], style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                                if (active != null) Text(active.url?.let { android.net.Uri.parse(it).host } ?: strings["profiles.local"],
+                                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
                                             active?.subscription?.takeIf { it.total > 0 }?.let {
-                                                LinearProgressIndicator(progress = { (it.used.toFloat() / it.total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
-                                                Text("${formatBytes(it.used)} / ${formatBytes(it.total)}", style = MaterialTheme.typography.labelSmall)
+                                                val usage = (it.used.toFloat() / it.total).coerceIn(0f, 1f)
+                                                LinearProgressIndicator(progress = { usage }, modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape))
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    Text("${formatBytes(it.used)} / ${formatBytes(it.total)}", Modifier.weight(1f),
+                                                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    Text("${(usage * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                                }
                                             }
                                         }
                                         "speed" -> {
-                                            Text("↑ ${formatBytes(speed.up)}/s", color = MaterialTheme.colorScheme.tertiary)
-                                            Text("↓ ${formatBytes(speed.down)}/s", color = MaterialTheme.colorScheme.primary)
+                                            TransferValues(speed, rate = true, horizontal = paired)
                                             SpeedChart(history)
                                         }
                                         "mode", "wideMode" -> {
@@ -211,32 +221,20 @@ fun DashboardScreen(
                                                     } finally { changing = false }
                                                 }
                                             }
-                                            if (id == "wideMode" || wide) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                for (mode in modes) FilterChip(selected == mode, { switch(mode) }, { Text(strings["dash.$mode"]) }, enabled = !changing && !busy)
-                                            } else Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                for (mode in modes) {
-                                                    val active = selected == mode
-                                                    val colors = MaterialTheme.colorScheme
-                                                    Row(
-                                                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(MaterialTheme.shapes.small)
-                                                            .background(if (active) colors.primaryContainer else Color.Transparent)
-                                                            .selectable(active, enabled = !changing && !busy, role = Role.RadioButton) { switch(mode) }
-                                                            .padding(horizontal = 8.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                    ) {
-                                                        RadioButton(active, null, enabled = !changing && !busy)
-                                                        Text(strings["dash.$mode"], style = MaterialTheme.typography.titleSmall,
-                                                            color = if (active) colors.onPrimaryContainer else colors.onSurface)
-                                                    }
-                                                }
-                                            }
+                                            ModeSelector(modes, selected, wide && paired, !changing && !busy, ::switch)
                                         }
-                                        "vpn" -> Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(strings["dash.state.${runState.name.lowercase()}"], Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                                            Switch(started, { if (it) onStart() else onStop() }, enabled = !busy)
+                                        "vpn" -> Row(
+                                            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+                                                .toggleable(started, enabled = !busy, role = Role.Switch) { if (it) onStart() else onStop() }
+                                                .heightIn(min = 48.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Text(strings["dash.state.${runState.name.lowercase()}"], Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                                                color = if (started) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Switch(started, null, enabled = !busy)
                                         }
-                                        "add" -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        "add" -> Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             DashboardImportAction(Icons.Rounded.QrCodeScanner, strings["dash.scanQr"], Modifier.weight(1f)) { launchScan() }
                                             DashboardImportAction(Icons.Rounded.ContentPaste, strings["dash.clipboard"], Modifier.weight(1f)) {
                                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -251,8 +249,9 @@ fun DashboardScreen(
                                             TrafficSummary(total, uptime, wide && paired)
                                         }
                                         "memory" -> {
-                                            Text(if (memory > 0) formatBytes(memory) else "—", style = MaterialTheme.typography.titleLarge)
-                                            Text(strings["dash.state.${runState.name.lowercase()}"], style = MaterialTheme.typography.bodySmall)
+                                            Text(if (memory > 0) formatBytes(memory) else "—", style = MaterialTheme.typography.titleMedium)
+                                            Text(strings["dash.state.${runState.name.lowercase()}"], style = MaterialTheme.typography.labelMedium,
+                                                color = if (started) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                         "quick" -> for (index in listOf(1, 3)) {
                                             TextButton(onClick = { onOpenTab(index) }) { Text(strings[if (index == 1) "tab.proxies" else "tab.settings"]) }
@@ -529,7 +528,7 @@ private fun NetworkTile(local: Boolean, refreshKey: Any?, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val isAddress = value.isNotBlank() && value != strings["dash.offline"]
     AppCard(modifier = modifier, onClick = if (loading) null else ({ request++ })) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp),
+        Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -541,11 +540,8 @@ private fun NetworkTile(local: Boolean, refreshKey: Any?, modifier: Modifier) {
             }
             Text(
                 text = display,
-                style = when {
-                    !isAddress -> MaterialTheme.typography.bodyMedium
-                    ':' in display || display.lineSequence().any { it.length > 13 } -> MaterialTheme.typography.titleMedium
-                    else -> MaterialTheme.typography.titleLarge
-                },
+                style = MaterialTheme.typography.titleMedium,
+                softWrap = true,
                 color = if (isAddress) colors.onSurface else colors.onSurfaceVariant,
             )
             if (meta.isNotBlank()) {
@@ -700,7 +696,8 @@ private fun FavoriteNodesTile(
 
     AppCard(modifier = modifier) {
         Column(
-            Modifier.fillMaxSize().padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 8.dp),
+            Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 28.dp).padding(end = 4.dp),
@@ -716,7 +713,7 @@ private fun FavoriteNodesTile(
                 Text(
                     text = s["dash.favorites"],
                     modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -724,7 +721,7 @@ private fun FavoriteNodesTile(
                 if (favorites.isNotEmpty()) {
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(40.dp)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
                             .clickable(enabled = !testingAll, onClick = { testAll() }),
@@ -793,9 +790,10 @@ private fun FavoriteNodesTile(
                             val isTesting = testing[node.name] == true
                             Box(
                                 modifier = Modifier
-                                    .heightIn(min = 32.dp)
-                                    .widthIn(min = 32.dp)
+                                    .heightIn(min = 40.dp)
+                                    .widthIn(min = 40.dp)
                                     .clip(RoundedCornerShape(8.dp))
+                                    .background(delayTint.copy(alpha = 0.09f))
                                     .clickable(onClick = { testNode(node) })
                                     .padding(horizontal = 4.dp),
                                 contentAlignment = Alignment.Center,
@@ -873,12 +871,43 @@ private fun favoriteFlag(name: String): String {
 
 @Composable
 private fun DashboardImportAction(icon: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
-    FilledTonalButton(onClick = onClick, modifier = modifier.heightIn(min = 42.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(icon, null, Modifier.size(18.dp))
-            Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier.fillMaxHeight().heightIn(min = 64.dp).clip(MaterialTheme.shapes.medium)
+            .background(colors.surfaceContainerHigh).clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+    ) {
+        Icon(icon, null, Modifier.size(20.dp), tint = colors.primary)
+        Text(label, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun ModeSelector(modes: List<String>, selected: String, horizontal: Boolean, enabled: Boolean, select: (String) -> Unit) {
+    val strings = LocalStrings.current
+    val colors = MaterialTheme.colorScheme
+    val group = Modifier.fillMaxWidth().selectableGroup().clip(MaterialTheme.shapes.medium)
+        .background(colors.surfaceContainerHigh).padding(3.dp)
+    val options: @Composable (Modifier) -> Unit = { cell ->
+        for (mode in modes) {
+            val active = selected == mode
+            Box(
+                cell.heightIn(min = 48.dp).clip(MaterialTheme.shapes.small)
+                    .background(if (active) colors.primary else Color.Transparent)
+                    .selectable(active, enabled = enabled, role = Role.RadioButton) { select(mode) }
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(strings["dash.$mode"], style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (active) colors.onPrimary else colors.onSurfaceVariant)
+            }
         }
     }
+    if (horizontal) Row(group) { options(Modifier.weight(1f)) }
+    else Column(group) { options(Modifier.fillMaxWidth()) }
 }
 
 private val compactCards = setOf("network", "lan", "memory", "vpn")
@@ -935,20 +964,29 @@ private fun DashboardRow(row: List<DashboardPanel>, tile: @Composable (String, M
 }
 
 @Composable
-private fun TrafficSummary(total: Traffic, uptime: String, horizontal: Boolean) {
+private fun TransferValues(traffic: Traffic, rate: Boolean, horizontal: Boolean) {
     val strings = LocalStrings.current
+    val colors = MaterialTheme.colorScheme
     val content: @Composable (Modifier) -> Unit = { part ->
-        Column(part) {
-            Text("↑ ${formatBytes(total.up)}", style = MaterialTheme.typography.titleMedium)
-            Text("↓ ${formatBytes(total.down)}", style = MaterialTheme.typography.titleMedium)
-        }
-        Column(part) {
-            Text(strings["dash.uptime"], style = MaterialTheme.typography.labelMedium)
-            Text(uptime)
+        for (upload in listOf(true, false)) {
+            val value = formatBytes(if (upload) traffic.up else traffic.down)
+            val label = if (upload) "↑ ${strings["dash.upload"]}" else "↓ ${strings["dash.download"]}"
+            Column(part) {
+                Text(label, style = MaterialTheme.typography.labelMedium, color = if (upload) colors.tertiary else colors.primary)
+                Text(if (rate) "$value/s" else value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            }
         }
     }
-    if (horizontal) Row(Modifier.fillMaxWidth()) { content(Modifier.weight(1f)) }
+    if (horizontal) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) { content(Modifier.weight(1f)) }
     else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { content(Modifier) }
+}
+
+@Composable
+private fun TrafficSummary(total: Traffic, uptime: String, horizontal: Boolean) {
+    TransferValues(total, rate = false, horizontal = horizontal)
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+    Text(LocalStrings.current["dash.uptime"], style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(uptime, style = MaterialTheme.typography.titleMedium)
 }
 
 @Composable
@@ -961,22 +999,24 @@ private fun DashboardTile(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     AppCard(modifier = modifier, onClick = onClick) {
-        val inset = if (compact) 8.dp else 12.dp
-        Column(Modifier.fillMaxSize().padding(inset), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val inset = if (compact) 10.dp else 12.dp
+        Column(Modifier.fillMaxSize().padding(inset), verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 AppIconBadge(
                     icon = icon,
-                    size = 26.dp,
-                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f),
+                    size = if (compact) 22.dp else 26.dp,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     contentColor = MaterialTheme.colorScheme.primary,
                 )
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (onClick != null) Icon(Icons.Rounded.ChevronRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             content()
         }
@@ -986,9 +1026,12 @@ private fun DashboardTile(
 @Composable
 private fun SpeedChart(history: List<Traffic>) {
     val colors = MaterialTheme.colorScheme
-    Canvas(Modifier.fillMaxWidth().height(48.dp)) {
+    Canvas(Modifier.fillMaxWidth().height(60.dp).padding(vertical = 2.dp)) {
         val peak = (history.maxOfOrNull { maxOf(it.up, it.down) } ?: 0L).coerceAtLeast(1L)
-        drawLine(colors.outlineVariant, Offset(0f, size.height), Offset(size.width, size.height))
+        for (line in 0..2) {
+            val y = size.height * line / 2f
+            drawLine(colors.outlineVariant.copy(alpha = 0.55f), Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+        }
         for (i in 1 until history.size) {
             fun point(index: Int, value: Long) = Offset(size.width * (40 - history.size + index) / 39f, size.height * (1f - value.toFloat() / peak))
             drawLine(colors.tertiary, point(i-1, history[i-1].up), point(i, history[i].up), 2.dp.toPx())

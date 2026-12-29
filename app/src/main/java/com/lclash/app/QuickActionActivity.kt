@@ -3,6 +3,8 @@ package com.lclash.app
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import com.lclash.app.service.RunState
 import com.lclash.service.GlobalState
 
@@ -13,14 +15,27 @@ import com.lclash.service.GlobalState
 class QuickActionActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        handleIntent(intent)
-        finish()
+        dispatch(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handleIntent(intent)
-        finish()
+        dispatch(intent)
+    }
+
+    private fun dispatch(intent: Intent?) {
+        lifecycleScope.launch {
+            if (intent?.action == StatusWidget.TOGGLE) {
+                AppGraph.repository.awaitInitialized()
+                if (AppGraph.repository.profiles.value.isEmpty() && AppGraph.controller.runState.value == RunState.STOPPED) {
+                    startActivity(Intent(this@QuickActionActivity, MainActivity::class.java))
+                    finish()
+                    return@launch
+                }
+            }
+            handleIntent(intent)
+            finish()
+        }
     }
 
     private fun handleIntent(intent: Intent?) {

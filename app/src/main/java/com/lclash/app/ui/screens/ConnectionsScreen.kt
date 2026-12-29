@@ -20,7 +20,8 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sort
-import androidx.compose.material3.OutlinedTextField
+import androidx.activity.compose.BackHandler
+import com.lclash.app.ui.components.HeaderSearchField
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
@@ -105,7 +106,11 @@ fun ConnectionsScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        ScreenHeader(
+        if (search && started) {
+            val close = { search = false; query = "" }
+            BackHandler(onBack = close)
+            HeaderSearchField(query, { query = it }, close)
+        } else ScreenHeader(
             title = strings["connections.title"],
             subtitle = if (started) {
                 strings.format("connections.count", snapshot.connections.size)
@@ -171,8 +176,6 @@ fun ConnectionsScreen(
             return@Column
         }
 
-        if (search) OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            singleLine = true, placeholder = { Text(strings["common.search"]) }, shape = MaterialTheme.shapes.extraLarge)
         val visible = remember(snapshot, query, byTraffic) {
             val filtered = snapshot.connections.filter { c ->
                 query.isBlank() || listOf(c.destination, c.source, c.rule, c.chains, c.network).any { it.contains(query.trim(), true) }

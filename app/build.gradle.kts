@@ -22,8 +22,8 @@ android {
         applicationId = "com.lclash.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.2.9"
+        versionCode = 12
+        versionName = "0.3.0"
         resourceConfigurations += listOf("en", "zh")
         ndk {
             abiFilters += listOf("arm64-v8a")

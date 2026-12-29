@@ -48,20 +48,39 @@ internal fun SearchableHeader(
         return
     }
 
+    HeaderSearchField(query, onQueryChange, close)
+}
+
+@Composable
+internal fun HeaderSearchField(query: String, onQueryChange: (String) -> Unit, close: () -> Unit) {
     val focus = remember { FocusRequester() }
+    AppSearchField(query, onQueryChange, Modifier.padding(top = 6.dp, bottom = 4.dp).focusRequester(focus), close)
+    LaunchedEffect(Unit) { focus.requestFocus() }
+}
+
+@Composable
+internal fun AppSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    close: (() -> Unit)? = null,
+) {
+    val strings = LocalStrings.current
     val colors = MaterialTheme.colorScheme
-    // Keep the field centered on the original 48 dp action row.
     OutlinedTextField(
         value = query,
         onValueChange = onQueryChange,
-        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp)
-            .focusRequester(focus),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
         singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        placeholder = { Text(hint) },
+        placeholder = { Text(strings["common.search"]) },
         leadingIcon = { Icon(Icons.Rounded.Search, null) },
-        trailingIcon = { IconButton(onClick = close) { Icon(Icons.Rounded.Close, strings["common.close"]) } },
-        shape = MaterialTheme.shapes.extraLarge,
+        trailingIcon = if (close == null && query.isEmpty()) null else ({
+            IconButton(onClick = close ?: { onQueryChange("") }) {
+                Icon(Icons.Rounded.Close, strings[if (close == null) "common.clearSearch" else "common.close"])
+            }
+        }),
+        shape = MaterialTheme.shapes.large,
         colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = colors.surfaceContainerLow,
             unfocusedContainerColor = colors.surfaceContainerLow,
@@ -69,5 +88,4 @@ internal fun SearchableHeader(
             unfocusedBorderColor = colors.outlineVariant,
         ),
     )
-    LaunchedEffect(Unit) { focus.requestFocus() }
 }

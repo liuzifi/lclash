@@ -37,7 +37,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import com.lclash.app.ui.components.AppSearchField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -96,13 +96,18 @@ import kotlinx.coroutines.withContext
 @Composable
 fun ToolsScreen(open: (String) -> Unit) {
     val strings = LocalStrings.current
+    val repository = AppGraph.repository
+    val settings by repository.settings.collectAsStateWithLifecycle()
+    val pins = settings.favoriteSettings
     var query by rememberSaveable { mutableStateOf("") }
     val searching = query.isNotBlank()
-    val visibleByGroup = remember(query, strings) {
+    val visibleByGroup = remember(query, strings, pins) {
         if (!searching) {
+            val entries = SETTING_SEARCH_ENTRIES.associateBy { it.route() }
             mapOf(
-                SETTING_GROUP_MORE to moreTools.map { toolPages.getValue(it) },
-                SETTING_GROUP_SETTINGS to toolMenus.keys.map { toolPages.getValue(it) },
+                "tools.favorites" to pins.mapNotNull { entries[it] },
+                SETTING_GROUP_MORE to moreTools.filterNot { it in pins }.map { toolPages.getValue(it) },
+                SETTING_GROUP_SETTINGS to toolMenus.keys.filterNot { it in pins }.map { toolPages.getValue(it) },
             )
         } else {
             SETTING_SEARCH_ENTRIES
@@ -119,25 +124,13 @@ fun ToolsScreen(open: (String) -> Unit) {
     }
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(strings["tools.title"])
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            singleLine = true,
-            shape = MaterialTheme.shapes.extraLarge,
-            placeholder = { Text(strings["common.search"]) },
-            leadingIcon = { Icon(Icons.Rounded.Search, null) },
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-            ),
-        )
+        AppSearchField(query, { query = it })
+        val resultsScroll = rememberScrollState()
+        LaunchedEffect(query) { resultsScroll.scrollTo(0) }
         Column(
             modifier = Modifier
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(resultsScroll)
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -150,18 +143,12 @@ fun ToolsScreen(open: (String) -> Unit) {
                         text = strings[heading],
                         modifier = Modifier.padding(start = 4.dp, top = 12.dp),
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                     AppCard(modifier = Modifier.fillMaxWidth()) {
                         val colors = MaterialTheme.colorScheme
-                        val accents = listOf(
-                            colors.primaryContainer to colors.onPrimaryContainer,
-                            colors.secondaryContainer to colors.onSecondaryContainer,
-                            colors.tertiaryContainer to colors.onTertiaryContainer,
-                        )
                         Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                             matches.forEachIndexed { index, entry ->
-                                val accent = accents[index % accents.size]
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -171,9 +158,9 @@ fun ToolsScreen(open: (String) -> Unit) {
                                 ) {
                                     AppIconBadge(
                                         icon = entry.icon,
-                                        size = 38.dp,
-                                        containerColor = accent.first,
-                                        contentColor = accent.second,
+                                        size = 36.dp,
+                                        containerColor = colors.surfaceContainerHigh,
+                                        contentColor = colors.primary,
                                     )
                                     Spacer(Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
@@ -194,15 +181,25 @@ fun ToolsScreen(open: (String) -> Unit) {
                                             )
                                         }
                                     }
-                                    Icon(
-                                        imageVector = Icons.Rounded.ChevronRight,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    val route = entry.route()
+                                    val pinned = route in pins
+                                    IconButton(onClick = {
+                                        repository.updateSettings { current ->
+                                            val saved = current.favoriteSettings
+                                            current.copy(favoriteSettings = if (route in saved) saved - route else saved + route)
+                                        }
+                                    }) {
+                                        Icon(
+                                            if (pinned) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                            strings[if (pinned) "tools.unpin" else "tools.pin"] + ": " + entry.title(strings),
+                                            modifier = Modifier.size(21.dp),
+                                            tint = if (pinned) colors.primary else colors.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                                 if (index < matches.lastIndex) {
                                     HorizontalDivider(
-                                        modifier = Modifier.padding(start = 62.dp, end = 12.dp),
+                                        modifier = Modifier.padding(start = 60.dp, end = 12.dp),
                                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
                                     )
                                 }
@@ -313,16 +310,13 @@ fun SettingsScreen(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(bottom = 24.dp),
-    ) {
+    Column(Modifier.fillMaxSize()) {
         ScreenHeader(title = strings[page], onBack = onBack)
 
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp),
+            modifier = Modifier.weight(1f).fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // ----------------------------------------------------- general
@@ -370,6 +364,11 @@ fun SettingsScreen(
 
             // ------------------------------------------------ application
             if (page == "settings.application") SectionCard {
+                SettingAnchor("app.widget", focusAnchor) {
+                    ClickRow(title = strings["settings.widget"], subtitle = strings["settings.widgetHint"], onClick = {
+                        if (!com.lclash.app.StatusWidget.pin(context)) repository.postMessage(strings["widget.manual"])
+                    })
+                }
                 SettingAnchor("app.autoRun", focusAnchor) {
                     SwitchRow(
                         title = strings["settings.autoRun"],

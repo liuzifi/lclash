@@ -26,13 +26,13 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.lclash.app.ui.components.AppMenu
+import com.lclash.app.ui.components.AppMenuItem
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -282,12 +282,12 @@ fun ProfilesScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        } else BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+        } else Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyVerticalGrid(
-                columns = GridCells.Fixed((maxWidth.value / 240f).toInt().coerceAtLeast(1)),
+                columns = GridCells.Adaptive(272.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)),
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 96.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -471,7 +471,7 @@ private fun ProfileCard(
     AppCard(
         onClick = if (isActive) null else onActivate,
         modifier = Modifier.fillMaxWidth(),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        containerColor = if (isActive) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainerLow,
         borderColor = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
         borderWidth = if (isActive) 1.5.dp else 1.dp,
     ) {
@@ -487,7 +487,7 @@ private fun ProfileCard(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (isActive) {
@@ -508,26 +508,24 @@ private fun ProfileCard(
                 else Box {
                     IconButton(
                         onClick = { more = false; menu = true },
-                        modifier = Modifier.size(36.dp),
-                    ) { Icon(Icons.Rounded.MoreVert, strings["tools.more"], Modifier.size(20.dp)) }
-                    DropdownMenu(menu, { menu = false }) {
+                        modifier = Modifier.size(44.dp),
+                    ) { Icon(Icons.Rounded.MoreVert, strings["tools.more"], Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary) }
+                    AppMenu(menu, { menu = false }) {
                         fun close(action: () -> Unit) { menu = false; action() }
                         if (!more) {
-                        DropdownMenuItem(text = { Text(strings["profiles.edit"]) }, leadingIcon = { Icon(Icons.Rounded.Edit, null) }, onClick = { close(onEdit) })
-                        DropdownMenuItem(text = { Text(strings["profiles.editFile"]) }, leadingIcon = { Icon(Icons.Rounded.Code, null) }, onClick = { close(onEditFile) })
-                        DropdownMenuItem(text = { Text(strings["profiles.preview"]) }, leadingIcon = { Icon(Icons.Rounded.Visibility, null) }, onClick = { close(onPreview) })
-                        if (profile.isRemote) DropdownMenuItem(text = { Text(strings["profiles.update"]) }, leadingIcon = { Icon(Icons.Rounded.SyncAlt, null) }, onClick = { close(onUpdate) })
-                        DropdownMenuItem(text = { Text(strings["tools.more"]) }, leadingIcon = { Icon(Icons.Rounded.MoreHoriz, null) }, trailingIcon = { Icon(Icons.Rounded.ChevronRight, null) }, onClick = { more = true })
-                        DropdownMenuItem(text = { Text(strings["common.delete"], color = MaterialTheme.colorScheme.error) }, leadingIcon = { Icon(Icons.Rounded.Delete, null) }, onClick = { close(onDelete) })
+                            AppMenuItem(strings["profiles.edit"], Icons.Rounded.Edit) { close(onEdit) }
+                            AppMenuItem(strings["profiles.editFile"], Icons.Rounded.Code) { close(onEditFile) }
+                            AppMenuItem(strings["profiles.preview"], Icons.Rounded.Visibility) { close(onPreview) }
+                            if (profile.isRemote) AppMenuItem(strings["profiles.update"], Icons.Rounded.SyncAlt) { close(onUpdate) }
+                            AppMenuItem(strings["tools.more"], Icons.Rounded.MoreHoriz, Icons.Rounded.ChevronRight) { more = true }
+                            AppMenuItem(strings["common.delete"], Icons.Rounded.Delete, destructive = true) { close(onDelete) }
                         } else {
-                        DropdownMenuItem(text = { Text(profile.label, maxLines = 1) }, leadingIcon = { Icon(Icons.Rounded.ChevronLeft, null) }, onClick = { more = false })
-                        DropdownMenuItem(text = { Text(strings["profiles.overwrite"]) }, leadingIcon = { Icon(Icons.Rounded.Tune, null) }, onClick = { close(onScript) })
-                        if (profile.isRemote) {
-                            DropdownMenuItem(text = { Text(strings["profiles.copyLink"]) }, leadingIcon = { Icon(Icons.Rounded.Link, null) }, onClick = { close(onCopyLink) })
-                        }
-                        DropdownMenuItem(text = { Text(strings["profiles.export"]) }, leadingIcon = { Icon(Icons.Rounded.FileDownload, null) }, onClick = { close(onExport) })
-                        DropdownMenuItem(text = { Text(strings["profiles.duplicate"]) }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) }, onClick = { close(onDuplicate) })
-                        if (profile.isRemote) DropdownMenuItem(text = { Text("QR Code") }, leadingIcon = { Icon(Icons.Rounded.QrCode2, null) }, onClick = { close(onQr) })
+                            AppMenuItem(profile.label, Icons.Rounded.ChevronLeft) { more = false }
+                            AppMenuItem(strings["profiles.overwrite"], Icons.Rounded.Tune) { close(onScript) }
+                            if (profile.isRemote) AppMenuItem(strings["profiles.copyLink"], Icons.Rounded.Link) { close(onCopyLink) }
+                            AppMenuItem(strings["profiles.export"], Icons.Rounded.FileDownload) { close(onExport) }
+                            AppMenuItem(strings["profiles.duplicate"], Icons.Rounded.ContentCopy) { close(onDuplicate) }
+                            if (profile.isRemote) AppMenuItem("QR Code", Icons.Rounded.QrCode2) { close(onQr) }
                         }
                     }
                 }

@@ -68,6 +68,7 @@ data class AppSettings(
     val proxyIcons: String = "standard",
     val favoriteGroups: List<String> = emptyList(),
     val favoriteNodes: List<String> = emptyList(),
+    val favoriteSettings: List<String> = emptyList(),
     val allowLan: Boolean = false,
     val ipv6: Boolean = false,
     val systemProxy: Boolean = true,
@@ -169,6 +170,7 @@ class SettingsStore(context: Context) {
         put("proxyIcons", s.proxyIcons)
         put("favoriteGroups", JSONArray(s.favoriteGroups))
         put("favoriteNodes", JSONArray(s.favoriteNodes))
+        put("favoriteSettings", JSONArray(s.favoriteSettings))
         put("allowLan", s.allowLan)
         put("ipv6", s.ipv6)
         put("systemProxy", s.systemProxy)
@@ -318,6 +320,7 @@ class SettingsStore(context: Context) {
             proxyIcons = json.optString("proxyIcons", defaults.proxyIcons),
             favoriteGroups = json.optJSONArray("favoriteGroups")?.toStringList().orEmpty(),
             favoriteNodes = json.optJSONArray("favoriteNodes")?.toStringList().orEmpty(),
+            favoriteSettings = json.optJSONArray("favoriteSettings")?.toStringList().orEmpty().distinct(),
             allowLan = json.optBoolean("allowLan", defaults.allowLan),
             ipv6 = json.optBoolean("ipv6", defaults.ipv6),
             systemProxy = json.optBoolean("systemProxy", defaults.systemProxy),

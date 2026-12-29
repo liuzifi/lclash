@@ -136,6 +136,8 @@ internal val SETTING_SEARCH_ENTRIES: List<SettingSearchEntry> by lazy {
     // ------------------------------------------------------------ Settings
     page(SETTING_GROUP_SETTINGS, "settings.application", "settings.application", Icons.Rounded.AppSettingsAlt,
         "settings.applicationDesc", "app", "application")
+    item(SETTING_GROUP_SETTINGS, "settings.application", "settings.application", "app.widget", "settings.widget", Icons.Rounded.Widgets,
+        "settings.widgetHint", "桌面", "小部件", "widget")
     item(SETTING_GROUP_SETTINGS, "settings.application", "settings.application", "app.autoRun", "settings.autoRun", Icons.Rounded.AppSettingsAlt,
         "settings.autoRunDesc", "自启动", "开机自启")
     item(SETTING_GROUP_SETTINGS, "settings.application", "settings.application", "app.silentLaunch", "settings.silentLaunch", Icons.Rounded.AppSettingsAlt,

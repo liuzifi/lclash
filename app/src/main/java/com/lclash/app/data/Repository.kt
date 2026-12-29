@@ -827,7 +827,7 @@ class AppRepository(private val app: Application) {
         val hidden: Boolean,
     )
 
-    private suspend fun currentProxyNodeName(): String {
+    internal suspend fun currentProxyNodeName(): String {
         val mode = ConfigPipeline.effectiveMode(_settings.value)
         // In direct mode no proxy node is actually used for traffic.
         if (mode == "direct") return ""

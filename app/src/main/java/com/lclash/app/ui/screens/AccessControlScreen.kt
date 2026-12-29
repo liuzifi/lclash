@@ -56,8 +56,8 @@ import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.lclash.app.ui.components.AppMenu
+import com.lclash.app.ui.components.AppMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -368,59 +368,52 @@ fun AccessControlScreen(onBack: () -> Unit, focusAnchor: String? = null) {
                 }
                 Box {
                     IconButton(onClick = { menu = true; actionMenu = false }) {
-                        Icon(Icons.Rounded.MoreVert, strings["common.more"])
+                        Icon(Icons.Rounded.MoreVert, strings["common.more"], tint = MaterialTheme.colorScheme.primary)
                     }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false; actionMenu = false }) {
+                    AppMenu(expanded = menu, onDismissRequest = { menu = false; actionMenu = false }) {
                         if (!actionMenu) {
-                            DropdownMenuItem(
-                                text = { Text(if (draft.enable) strings["access.turnOff"] else strings["access.turnOn"]) },
-                                leadingIcon = { Icon(Icons.Rounded.SwapHoriz, null) },
+                            AppMenuItem(
+                                if (draft.enable) strings["access.turnOff"] else strings["access.turnOn"],
+                                Icons.Rounded.SwapHoriz,
                                 onClick = {
                                     menu = false
                                     draft = draft.copy(enable = !draft.enable)
                                 },
                             )
-                            DropdownMenuItem(
-                                text = { Text(strings["access.settings"]) },
-                                leadingIcon = { Icon(Icons.Rounded.Settings, null) },
+                            AppMenuItem(
+                                strings["access.settings"], Icons.Rounded.Settings,
                                 onClick = {
                                     menu = false
                                     showPanel = true
                                 },
                             )
-                            DropdownMenuItem(
-                                text = { Text(strings["access.action"]) },
-                                leadingIcon = { Icon(Icons.Rounded.Bolt, null) },
-                                trailingIcon = { Icon(Icons.Rounded.ChevronRight, null) },
+                            AppMenuItem(
+                                strings["access.action"], Icons.Rounded.Bolt, Icons.Rounded.ChevronRight,
                                 onClick = { actionMenu = true },
                             )
                         } else {
-                            DropdownMenuItem(
-                                text = { Text(strings["access.action"]) },
-                                leadingIcon = { Icon(Icons.Rounded.ChevronLeft, null) },
+                            AppMenuItem(
+                                strings["access.action"], Icons.Rounded.ChevronLeft,
                                 onClick = { actionMenu = false },
                             )
-                            DropdownMenuItem(
-                                text = { Text(strings["access.intelligent"]) },
-                                leadingIcon = { Icon(Icons.Rounded.AutoAwesome, null) },
+                            AppMenuItem(
+                                strings["access.intelligent"], Icons.Rounded.AutoAwesome,
                                 onClick = {
                                     menu = false
                                     actionMenu = false
                                     intelligentSelect()
                                 },
                             )
-                            DropdownMenuItem(
-                                text = { Text(strings["access.exportClipboard"]) },
-                                leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
+                            AppMenuItem(
+                                strings["access.exportClipboard"], Icons.Rounded.ContentCopy,
                                 onClick = {
                                     menu = false
                                     actionMenu = false
                                     exportToClipboard()
                                 },
                             )
-                            DropdownMenuItem(
-                                text = { Text(strings["access.importClipboard"]) },
-                                leadingIcon = { Icon(Icons.Rounded.ContentPaste, null) },
+                            AppMenuItem(
+                                strings["access.importClipboard"], Icons.Rounded.ContentPaste,
                                 onClick = {
                                     menu = false
                                     actionMenu = false

@@ -13,6 +13,11 @@ import kotlinx.coroutines.launch
 class LclashApplication : Application() {
     val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        StatusWidget.refresh()
+    }
+
     override fun onCreate() {
         super.onCreate()
         GlobalState.init(this)
@@ -22,6 +27,7 @@ class LclashApplication : Application() {
         }.onFailure { GlobalState.log("Core event listener unavailable: $it") }
         applicationScope.launch {
             AppGraph.repository.initialize()
+            applicationScope.launch { StatusWidget.observe(this@LclashApplication) }
             runCatching { AppGraph.controller.warmUpCore() }
                 .onFailure { GlobalState.log("Core warm-up skipped: $it") }
         }

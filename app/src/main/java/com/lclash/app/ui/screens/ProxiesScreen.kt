@@ -5,7 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -72,6 +72,8 @@ import com.lclash.app.service.RunState
 import com.lclash.app.ui.LocalStrings
 import com.lclash.app.ui.Strings
 import com.lclash.app.ui.components.AppCard
+import com.lclash.app.ui.components.AppMenu
+import com.lclash.app.ui.components.AppMenuItem
 import com.lclash.app.ui.components.AppModalBottomSheet
 import com.lclash.app.ui.components.SearchableHeader
 import com.lclash.app.ui.components.delayColor
@@ -209,11 +211,11 @@ fun ProxiesScreen(
                 IconButton(enabled = availableGroups.isNotEmpty(), onClick = { locate = true }) { Icon(Icons.Rounded.Adjust, strings["proxies.locate"]) }
                 IconButton(onClick = { showSettings = true }) { Icon(Icons.Rounded.Tune, strings["settings.title"]) }
                 Box {
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, strings["tools.more"]) }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text(strings["settings.providers"]) }, leadingIcon = { Icon(Icons.Rounded.Poll, null) }, onClick = { menu = false; onProviders() })
-                        DropdownMenuItem(text = { Text(strings["common.refresh"]) }, onClick = { menu = false; scope.launch { refresh() } })
-                        DropdownMenuItem(text = { Text(strings["proxies.clearDelays"]) }, onClick = { menu = false; CoreEvents.clearDelays() })
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, strings["tools.more"], tint = MaterialTheme.colorScheme.primary) }
+                    AppMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        AppMenuItem(strings["settings.providers"], Icons.Rounded.Poll) { menu = false; onProviders() }
+                        AppMenuItem(strings["common.refresh"], Icons.Rounded.Refresh) { menu = false; scope.launch { refresh() } }
+                        AppMenuItem(strings["proxies.clearDelays"], Icons.Rounded.ClearAll) { menu = false; CoreEvents.clearDelays() }
                     }
                 }
             },
@@ -252,9 +254,15 @@ fun ProxiesScreen(
                     }
                 }
             }
-        } else if (visible.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxSize()) {
-            val columns = kotlin.math.ceil(maxWidth.value / 250f).toInt().coerceAtLeast(2) +
-                when (settings.proxyLayout) { "tight" -> 1; "loose" -> -1; else -> 0 }
+        } else if (visible.isNotEmpty()) Box(Modifier.fillMaxSize()) {
+            val minWidth = when (settings.proxyLayout) {
+                "tight" -> 116.dp
+                "loose" -> 244.dp
+                else -> 152.dp
+            }
+            // In single-line mode the latency badge shares space with the name and star.
+            val cellWidth = if (settings.proxySize == "min") maxOf(minWidth, 164.dp) else minWidth
+            val columns = GridCells.Adaptive(cellWidth * LocalDensity.current.fontScale.coerceAtLeast(1f))
             val currentIndex = visible.indexOfFirst { it.name == active }.coerceAtLeast(0)
             val current = visible[currentIndex]
             @Composable fun grid(rows: List<ProxyGroupUi>, focused: Boolean) {
@@ -271,9 +279,9 @@ fun ProxiesScreen(
                     if (index < 0) repository.postMessage(strings["common.noneFound"])
                     locate = false
                 }
-                LazyVerticalGrid(GridCells.Fixed(columns), state = state, modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(10.dp, 2.dp, 10.dp, 90.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                LazyVerticalGrid(columns, state = state, modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(12.dp, 4.dp, 12.dp, 90.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (g in rows) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             Row(
@@ -376,7 +384,7 @@ private fun ProxyTile(node: ProxyNodeUi, selected: Boolean, ms: Int?, size: Stri
         borderWidth = if (selected) 1.5.dp else 1.dp,
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = if (size == "expand") 5.dp else 2.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = if (size == "expand") 5.dp else 2.dp),
             verticalArrangement = Arrangement.Center,
         ) {
             Row(Modifier.fillMaxWidth().heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -387,7 +395,7 @@ private fun ProxyTile(node: ProxyNodeUi, selected: Boolean, ms: Int?, size: Stri
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                     color = if (selected) colors.onPrimaryContainer else colors.onSurface,
-                    maxLines = 1,
+                    maxLines = if (size == "expand") 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (!node.isGroup) Box(
