@@ -297,9 +297,10 @@ fun ProxiesScreen(
                                     .padding(horizontal = 6.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                if (!tabbed && settings.proxyIcons != "none") Icon(groupIcon(g), g.name, Modifier.padding(end = 8.dp).size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                                val groupIcon = groupIcon(g)
+                                if (!tabbed && settings.proxyIcons != "none" && groupIcon != null) Icon(groupIcon, g.name, Modifier.padding(end = 8.dp).size(20.dp), tint = MaterialTheme.colorScheme.primary)
                                 Column(Modifier.weight(1f)) {
-                                    if ((!tabbed && settings.proxyIcons != "icon") || (tabbed && settings.proxyIcons == "icon")) Text(g.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if ((!tabbed && (settings.proxyIcons != "icon" || groupIcon == null)) || (tabbed && settings.proxyIcons == "icon" && groupIcon != null)) Text(g.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(
                                         text = "${g.type} (${g.options.size}) · ${g.now}",
                                         style = MaterialTheme.typography.bodySmall,
@@ -339,11 +340,13 @@ fun ProxiesScreen(
                 LazyRow(state = tabs, contentPadding = PaddingValues(horizontal = 12.dp)) {
                     itemsIndexed(visible, key = { _, g -> g.name }) { index, g ->
                         val selected = current.name == g.name
-                        Column(Modifier.width(if (settings.proxyIcons == "icon") 68.dp else 140.dp)) {
+                        val groupIcon = groupIcon(g)
+                        val iconOnly = settings.proxyIcons == "icon" && groupIcon != null
+                        Column(Modifier.width(if (iconOnly) 68.dp else 140.dp)) {
                             Tab(selected = selected, onClick = { scope.launch { pager.animateScrollToPage(index) } }, content = {
                                 Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    if (settings.proxyIcons != "none") Icon(groupIcon(g), if (settings.proxyIcons == "icon") g.name else null, Modifier.size(20.dp))
-                                    if (settings.proxyIcons != "icon") Text(g.name, Modifier.padding(start = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (settings.proxyIcons != "none" && groupIcon != null) Icon(groupIcon, if (iconOnly) g.name else null, Modifier.size(20.dp))
+                                    if (!iconOnly) Text(g.name, Modifier.padding(start = if (groupIcon != null && settings.proxyIcons != "none") 4.dp else 0.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             })
                             HorizontalDivider(color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant, thickness = 2.dp)
@@ -361,10 +364,10 @@ fun ProxiesScreen(
 }
 
 private fun groupIcon(group: ProxyGroupUi) = when (group.type.lowercase()) {
-    "urltest" -> Icons.Rounded.Speed
+    "urltest", "url-test" -> Icons.Rounded.Speed
     "fallback" -> Icons.Rounded.SwapHoriz
     "loadbalance" -> Icons.Rounded.CallSplit
-    else -> if (group.name == "GLOBAL") Icons.Rounded.Public else Icons.Rounded.Hub
+    else -> null
 }
 
 private val ProxyStarColor = Color(0xFFF59E0B)
@@ -393,7 +396,7 @@ private fun ProxyTile(node: ProxyNodeUi, selected: Boolean, ms: Int?, size: Stri
                     text = node.name,
                     modifier = Modifier.weight(1f).padding(start = if (selected) 3.dp else 0.dp),
                     style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     color = if (selected) colors.onPrimaryContainer else colors.onSurface,
                     maxLines = if (size == "expand") 2 else 1,
                     overflow = TextOverflow.Ellipsis,
@@ -425,7 +428,6 @@ private fun ProxyTile(node: ProxyNodeUi, selected: Boolean, ms: Int?, size: Stri
                         .heightIn(min = 20.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .clickable(onClick = test)
-                        .then(if (ms == null) Modifier else Modifier.background(delayTint.copy(alpha = 0.10f)))
                         .padding(horizontal = if (ms == null) 4.dp else 5.dp, vertical = if (ms == null) 0.dp else 1.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -529,7 +531,7 @@ internal fun ProxyGroupCard(
                             Text(
                                 text = node.name,
                                 style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -542,7 +544,7 @@ internal fun ProxyGroupCard(
                             }
                         }
                         if (delayValue != null) {
-                            val text = if (delayValue < 0) strings["proxies.timeout"] else "$delayValue ms"
+                            val text = if (delayValue <= 0) strings["proxies.timeout"] else "$delayValue ms"
                             val color = delayColor(delayValue)
                             Text(
                                 text = text,

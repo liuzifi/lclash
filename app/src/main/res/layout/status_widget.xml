@@ -16,8 +16,8 @@
                 android:textColor="@android:color/black" android:textSize="14sp" android:background="?android:attr/selectableItemBackground" />
         </LinearLayout>
         <TextView android:id="@+id/widget_node" android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:text="—" android:textSize="14sp" android:maxLines="1" android:ellipsize="end" />
+            android:text="—" android:fontFamily="sans-serif-medium" android:textSize="14sp" android:maxLines="1" android:ellipsize="end" />
         <TextView android:id="@+id/widget_traffic" android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:text="↑ —     ↓ —" android:textSize="13sp" android:maxLines="1" android:ellipsize="end" />
+            android:text="↑ —     ↓ —" android:fontFamily="sans-serif-medium" android:textSize="13sp" android:maxLines="1" android:ellipsize="end" />
     </LinearLayout>
 </FrameLayout>

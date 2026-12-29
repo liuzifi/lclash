@@ -30,6 +30,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.lclash.app.AppGraph
 import com.lclash.app.data.Profile
 import com.lclash.app.ui.LocalStrings
+import com.lclash.app.ui.theme.LocalAppFontScale
 import com.lclash.app.ui.components.AppModalBottomSheet
 import kotlinx.coroutines.*
 
@@ -394,6 +395,7 @@ private fun FileSession(profile: Profile, editing: Boolean, effective: Boolean, 
             c.tertiary.copy(alpha = .18f).toArgb(), c.primary.copy(alpha = .38f).toArgb(),
             c.primary.copy(alpha = .16f).toArgb())
         if (original != null) Box(Modifier.fillMaxWidth().weight(1f)) {
+            val appFontScale = LocalAppFontScale.current
             AndroidView(factory = { ctx ->
                 YamlCodeView(ctx, editing, text) { value ->
                     text = value
@@ -406,6 +408,7 @@ private fun FileSession(profile: Profile, editing: Boolean, effective: Boolean, 
                 it.isEnabled = !saving && !folded
                 it.visibility = if (folded) android.view.View.INVISIBLE else android.view.View.VISIBLE
                 it.setWrapEnabled(wrap)
+                it.setFontScale(appFontScale)
                 it.applyStyle(palette, hits, current)
             })
             if (folded) FoldedYaml(text, ::jump)

@@ -14,14 +14,18 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -150,17 +154,19 @@ internal enum class Palette(val id: String, val day: Color, val night: Color) {
     }
 }
 
+// Retain Android's CJK fallback; use fuller UI weights without bundling a
+// proprietary desktop font. Code views keep their monospace family.
 private val AppTypography = Typography().copy(
     headlineLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold,
+        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold,
         fontSize = 32.sp, lineHeight = 40.sp, letterSpacing = (-0.4).sp,
     ),
     headlineMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold,
+        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold,
         fontSize = 28.sp, lineHeight = 36.sp, letterSpacing = (-0.3).sp,
     ),
     headlineSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold,
+        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold,
         fontSize = 24.sp, lineHeight = 31.sp, letterSpacing = (-0.2).sp,
     ),
     titleLarge = TextStyle(
@@ -176,27 +182,27 @@ private val AppTypography = Typography().copy(
         fontSize = 14.sp, lineHeight = 20.sp,
     ),
     bodyLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Normal,
+        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium,
         fontSize = 15.sp, lineHeight = 22.sp,
     ),
     bodyMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Normal,
+        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium,
         fontSize = 14.sp, lineHeight = 21.sp,
     ),
     bodySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Normal,
+        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium,
         fontSize = 12.sp, lineHeight = 18.sp,
     ),
     labelLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium,
+        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp, lineHeight = 20.sp,
     ),
     labelMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium,
+        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold,
         fontSize = 12.sp, lineHeight = 16.sp,
     ),
     labelSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium,
+        fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold,
         fontSize = 11.sp, lineHeight = 16.sp,
     ),
 )
@@ -209,11 +215,15 @@ private val AppShapes = Shapes(
     extraLarge = RoundedCornerShape(26.dp),
 )
 
+/** App-relative font multiplier (1f keeps the system font scale unchanged). */
+val LocalAppFontScale = staticCompositionLocalOf { 1f }
+
 @Composable
 fun LclashTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = false,
     palette: String = "blue",
+    fontScale: Float = 1f,
     content: @Composable () -> Unit,
 ) {
     val colorScheme = when {
@@ -236,12 +246,19 @@ fun LclashTheme(
             }
         }
     }
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = AppTypography,
-        shapes = AppShapes,
-        content = content,
-    )
+    val appFontScale = fontScale.takeIf { it.isFinite() }?.coerceIn(0.8f, 1.4f) ?: 1f
+    val density = LocalDensity.current
+    CompositionLocalProvider(
+        LocalDensity provides Density(density.density, density.fontScale * appFontScale),
+        LocalAppFontScale provides appFontScale,
+    ) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = AppTypography,
+            shapes = AppShapes,
+            content = content,
+        )
+    }
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {

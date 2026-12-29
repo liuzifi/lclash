@@ -47,6 +47,7 @@ data class AppSettings(
     val darkMode: String = "system",
     val palette: String = "blue",
     val language: String = "system",
+    val fontScale: Float = 1f,
     val vpnEnable: Boolean = true,
     val autoRun: Boolean = false,
     val silentLaunch: Boolean = false,
@@ -59,6 +60,11 @@ data class AppSettings(
     val lightModeDelayMinutes: Int = 5,
     val excludeFromVpn: Boolean = false,
     val mixedPort: Int = 7890,
+    val externalControllerEnabled: Boolean = false,
+    val externalControllerPort: Int = ExternalControl.DEFAULT_PORT,
+    val externalControllerSecret: String = "",
+    val dashboardPanel: String = ExternalControl.ZASHBOARD,
+    val dashboardPanelHttps: Boolean = true,
     val outboundMode: String = "rule",
     val dashboardCards: List<String> = listOf("profile", "add", "speed", "mode", "network", "traffic", "lan"),
     val proxyStyle: String = "tab",
@@ -148,6 +154,7 @@ class SettingsStore(context: Context) {
         put("darkMode", s.darkMode)
         put("palette", s.palette)
         put("language", s.language)
+        put("fontScale", s.fontScale.toDouble())
         put("vpnEnable", s.vpnEnable)
         put("autoRun", s.autoRun)
         put("silentLaunch", s.silentLaunch)
@@ -160,6 +167,11 @@ class SettingsStore(context: Context) {
         put("lightModeDelayMinutes", s.lightModeDelayMinutes)
         put("excludeFromVpn", s.excludeFromVpn)
         put("mixedPort", s.mixedPort)
+        put("externalControllerEnabled", s.externalControllerEnabled)
+        put("externalControllerPort", s.externalControllerPort)
+        put("externalControllerSecret", s.externalControllerSecret)
+        put("dashboardPanel", ExternalControl.normalizePanel(s.dashboardPanel))
+        put("dashboardPanelHttps", s.dashboardPanelHttps)
         put("outboundMode", s.outboundMode)
         put("dashboardCards", JSONArray(s.dashboardCards))
         put("dashboardCardsVersion", 2)
@@ -286,6 +298,8 @@ class SettingsStore(context: Context) {
             darkMode = json.optString("darkMode", defaults.darkMode),
             palette = json.optString("palette", defaults.palette),
             language = json.optString("language", defaults.language),
+            fontScale = json.optDouble("fontScale", defaults.fontScale.toDouble())
+                .toFloat().takeIf { it.isFinite() }?.coerceIn(0.8f, 1.4f) ?: defaults.fontScale,
             vpnEnable = json.optBoolean("vpnEnable", defaults.vpnEnable),
             autoRun = json.optBoolean("autoRun", defaults.autoRun),
             silentLaunch = json.optBoolean("silentLaunch", defaults.silentLaunch),
@@ -299,6 +313,14 @@ class SettingsStore(context: Context) {
                 .coerceIn(1, 60),
             excludeFromVpn = json.optBoolean("excludeFromVpn", defaults.excludeFromVpn),
             mixedPort = json.optInt("mixedPort", defaults.mixedPort).coerceIn(1, 65535),
+            externalControllerEnabled = json.optBoolean("externalControllerEnabled", defaults.externalControllerEnabled),
+            externalControllerPort = json.optInt("externalControllerPort", defaults.externalControllerPort)
+                .takeIf { it in 1..65535 } ?: defaults.externalControllerPort,
+            externalControllerSecret = json.optString("externalControllerSecret", defaults.externalControllerSecret),
+            dashboardPanel = ExternalControl.normalizePanel(
+                json.optString("dashboardPanel", defaults.dashboardPanel),
+            ),
+            dashboardPanelHttps = json.optBoolean("dashboardPanelHttps", defaults.dashboardPanelHttps),
             outboundMode = json.optString("outboundMode", defaults.outboundMode)
                 .takeIf { it in listOf("rule", "global", "direct") } ?: defaults.outboundMode,
             dashboardCards = run {

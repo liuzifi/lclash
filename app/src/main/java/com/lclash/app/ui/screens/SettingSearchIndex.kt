@@ -67,10 +67,11 @@ internal data class SettingSearchEntry(
 
 internal const val SETTING_GROUP_MORE = "tools.more"
 internal const val SETTING_GROUP_SETTINGS = "settings.title"
+internal const val SETTING_GROUP_ABOUT = "settings.about"
 
 internal val moreTools = listOf("connections", "settings.geo")
 internal val toolMenus = linkedMapOf(
-    "settings.application" to listOf("settings.about"),
+    "settings.application" to emptyList(),
     "settings.general" to emptyList(),
     "settings.backup" to emptyList(),
     "access" to emptyList(),
@@ -169,6 +170,8 @@ internal val SETTING_SEARCH_ENTRIES: List<SettingSearchEntry> by lazy {
         "palette", "theme", "color", "配色", "主题", "经典蓝", "石墨灰", "翡翠绿", "鸢尾紫", "玫瑰粉", "琥珀金")
     item(SETTING_GROUP_SETTINGS, "settings.general", "settings.general", "general.language", "settings.language", Icons.Rounded.Palette,
         "settings.langSystem", "settings.langZh", "settings.langEn", "中文", "English")
+    item(SETTING_GROUP_SETTINGS, "settings.general", "settings.general", "general.fontScale", "settings.fontScale", Icons.Rounded.FormatSize,
+        "settings.fontScaleHint", "字体", "文字", "缩放", "大小", "font", "text", "scale")
 
     page(SETTING_GROUP_SETTINGS, "settings.backup", "settings.backup", Icons.Rounded.Backup,
         "backup", "restore", "webdav", "备份", "恢复")
@@ -218,9 +221,17 @@ internal val SETTING_SEARCH_ENTRIES: List<SettingSearchEntry> by lazy {
         "settings.customHostsHint", "settings.customHostsNone", "hosts", "域名")
 
     page(SETTING_GROUP_SETTINGS, "settings.network", "settings.network", Icons.Rounded.VpnKey,
-        "network", "vpn", "网络")
+        "network", "vpn", "网络", "外部控制", "网页面板")
     item(SETTING_GROUP_SETTINGS, "settings.network", "settings.network", "net.mixedPort", "settings.mixedPort", Icons.Rounded.VpnKey,
         "port", "mixed port", "端口", "代理端口")
+    item(SETTING_GROUP_SETTINGS, "settings.network", "settings.network", "net.externalControllerPort", "settings.externalControllerPort", Icons.Rounded.VpnKey,
+        "port", "controller port", "外部控制端口", "9090", "端口")
+    item(SETTING_GROUP_SETTINGS, "settings.network", "settings.network", "net.externalController", "settings.externalController", Icons.Rounded.VpnKey,
+        "settings.externalControllerDesc", "external controller", "api", "在线端口", "外部控制", "9090")
+    item(SETTING_GROUP_SETTINGS, "settings.network", "settings.network", "net.controllerSecret", "settings.controllerSecret", Icons.Rounded.VpnKey,
+        "secret", "token", "密钥", "外部控制")
+    item(SETTING_GROUP_SETTINGS, "settings.network", "settings.network", "net.dashboardPanel", "settings.dashboardPanel", Icons.Rounded.VpnKey,
+        "settings.dashboardPanelHint", "panel", "zashboard", "metacubexd", "yacd", "网页面板", "面板")
     item(SETTING_GROUP_SETTINGS, "settings.network", "settings.network", "net.allowLan", "settings.allowLan", Icons.Rounded.VpnKey,
         "settings.allowLanHint", "lan", "局域网")
     item(SETTING_GROUP_SETTINGS, "settings.network", "settings.network", "net.ipv6", "settings.ipv6", Icons.Rounded.VpnKey,
@@ -285,11 +296,11 @@ internal val SETTING_SEARCH_ENTRIES: List<SettingSearchEntry> by lazy {
     item(SETTING_GROUP_SETTINGS, "settings.advanced", "settings.advanced", "advanced.reloadCore", "settings.reloadCore", Icons.Rounded.Settings,
         "settings.reloadCoreHint", "重载核心", "reload")
 
-    page(SETTING_GROUP_SETTINGS, "settings.about", "settings.about", Icons.Rounded.Info,
-        "about", "关于", "version")
-    item(SETTING_GROUP_SETTINGS, "settings.about", "settings.about", "about.version", "settings.version", Icons.Rounded.Info,
+    page(SETTING_GROUP_ABOUT, "settings.about", "settings.about", Icons.Rounded.Info,
+        "about", "关于", "version", "github", "更新")
+    item(SETTING_GROUP_ABOUT, "settings.about", "settings.about", "about.version", "settings.version", Icons.Rounded.Info,
         "版本", "version")
-    item(SETTING_GROUP_SETTINGS, "settings.about", "settings.about", "about.coreArch", "settings.coreArch", Icons.Rounded.Info,
+    item(SETTING_GROUP_ABOUT, "settings.about", "settings.about", "about.coreArch", "settings.coreArch", Icons.Rounded.Info,
         "mihomo", "arm64", "架构", "arch")
 
     entries

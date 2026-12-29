@@ -15,6 +15,7 @@ import android.text.Spanned
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.GestureDetector
 import android.view.ViewConfiguration
@@ -50,6 +51,7 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
     private var rehighlightPending = false
     private var internalChange = false
     private var wrap = true
+    private var appFontScale = 1f
     private var totalLines = 1
     private var lineNumberDigits = 1
     private var newlineOffsets = IntArray(0)
@@ -175,6 +177,17 @@ internal class YamlCodeView(context: Context, editable: Boolean, initial: String
             val line = l.getLineForOffset(topOffset.coerceIn(0, length()))
             scrollTo(0, (paddingTop + l.getLineTop(line)).coerceIn(0, maxScrollY()))
         }
+    }
+
+    /** Follows the app font-scale setting while keeping the system scale from TextView. */
+    fun setFontScale(scale: Float) {
+        val clamped = scale.takeIf { it.isFinite() }?.coerceIn(0.8f, 1.4f) ?: 1f
+        if (abs(clamped - appFontScale) < 0.001f) return
+        appFontScale = clamped
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f * clamped)
+        invalidateHighlight()
+        requestLayout()
+        invalidate()
     }
 
     /** Delivers any pending text change immediately so save/search/outline see fresh data. */

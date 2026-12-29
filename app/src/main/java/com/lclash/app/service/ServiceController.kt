@@ -56,6 +56,50 @@ class ServiceController(private val app: Application) {
     private val switchMutex = Mutex()
     private val _runState = MutableStateFlow(RunState.STOPPED)
     val runState = _runState.asStateFlow()
+    private val _modeChanging = MutableStateFlow(false)
+    val modeChanging = _modeChanging.asStateFlow()
+
+    /** Mode changes do not rebuild providers, DNS, rules or the TUN device. */
+    fun switchOutboundMode(mode: String) {
+        if (mode !in setOf("rule", "global", "direct") || !_modeChanging.compareAndSet(false, true)) return
+        lifetimeScope.launch {
+            try {
+                stateMutex.withLock {
+                    val repository = AppGraph.repository
+                    val previous = repository.settings.value.outboundMode
+                    if (previous == mode) return@withLock
+                    check(_runState.value != RunState.STARTING && _runState.value != RunState.STOPPING) {
+                        "VPN 正在切换状态，请稍后重试"
+                    }
+                    if (_runState.value == RunState.STARTED) {
+                        val raw = withTimeout(10_000L) {
+                            CoreBridge.invoke("updateConfig", JSONObject().put("mode", mode))
+                        } ?: error("核心未响应模式切换")
+                        val response = JSONObject(raw)
+                        response.optJSONObject("error")?.let { error(it.optString("message", "模式切换失败")) }
+                        check(response.has("result") && response.optString("result").isBlank()) {
+                            response.optString("result", "模式切换失败")
+                        }
+                    }
+                    repository.updateSettings { it.copy(outboundMode = mode) }
+                    _configRevision.value += 1L
+                }
+            } catch (error: Exception) {
+                AppGraph.repository.postMessage("模式切换失败: ${error.message ?: error.javaClass.simpleName}")
+                return@launch
+            } finally {
+                _modeChanging.value = false
+            }
+            // These are follow-up work, not prerequisites for the next selection.
+            if (_runState.value == RunState.STARTED) {
+                launch { withTimeoutOrNull(3_000L) { cleanupConnections() } }
+                launch {
+                    runCatching { withTimeoutOrNull(3_000L) { AppGraph.repository.refreshNotificationParams() } }
+                        .onFailure { GlobalState.log("Mode notification refresh failed: ${it.javaClass.simpleName}") }
+                }
+            }
+        }
+    }
 
     /** Increments whenever the core finishes applying a new effective config. */
     private val _configRevision = MutableStateFlow(0L)

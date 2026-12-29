@@ -1,15 +1,23 @@
 package com.lclash.app.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -39,11 +48,14 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import com.lclash.app.ui.components.AppSearchField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,20 +65,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lclash.app.AppGraph
 import com.lclash.app.BuildConfig
+import com.lclash.app.R
 import com.lclash.app.data.AppSettings
+import com.lclash.app.data.UpdateChecker
 import com.lclash.app.data.GEO_MIRROR_PRESETS
 import com.lclash.app.data.GeoFileInfo
+import com.lclash.app.data.ExternalControl
 import com.lclash.app.data.GeoMirrorPreset
 import com.lclash.app.data.GeoResource
 import com.lclash.app.data.WebDavProfile
@@ -77,6 +98,7 @@ import com.lclash.app.data.geoUrl
 import com.lclash.app.data.geoUrls
 import com.lclash.app.data.withGeoUrl
 import com.lclash.app.data.withGeoUrls
+import com.lclash.app.service.RunState
 import com.lclash.app.ui.LocalStrings
 import com.lclash.app.ui.Strings
 import com.lclash.app.ui.geoEventMessage
@@ -92,22 +114,19 @@ import com.lclash.app.ui.components.formatBytes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 @Composable
 fun ToolsScreen(open: (String) -> Unit) {
     val strings = LocalStrings.current
-    val repository = AppGraph.repository
-    val settings by repository.settings.collectAsStateWithLifecycle()
-    val pins = settings.favoriteSettings
     var query by rememberSaveable { mutableStateOf("") }
     val searching = query.isNotBlank()
-    val visibleByGroup = remember(query, strings, pins) {
+    val visibleByGroup = remember(query, strings) {
         if (!searching) {
-            val entries = SETTING_SEARCH_ENTRIES.associateBy { it.route() }
-            mapOf(
-                "tools.favorites" to pins.mapNotNull { entries[it] },
-                SETTING_GROUP_MORE to moreTools.filterNot { it in pins }.map { toolPages.getValue(it) },
-                SETTING_GROUP_SETTINGS to toolMenus.keys.filterNot { it in pins }.map { toolPages.getValue(it) },
+            linkedMapOf(
+                SETTING_GROUP_MORE to moreTools.map { toolPages.getValue(it) },
+                SETTING_GROUP_SETTINGS to toolMenus.keys.map { toolPages.getValue(it) },
+                SETTING_GROUP_ABOUT to listOf(toolPages.getValue("settings.about")),
             )
         } else {
             SETTING_SEARCH_ENTRIES
@@ -115,9 +134,13 @@ fun ToolsScreen(open: (String) -> Unit) {
                 .sortedByDescending { it.second }
                 .map { it.first }
                 .groupBy { entry ->
-                    if (entry.page in moreTools) SETTING_GROUP_MORE else {
-                        val parent = toolMenus.entries.first { entry.page == it.key || entry.page in it.value }.key
-                        toolPages.getValue(parent).pageTitleKey
+                    when {
+                        entry.page in moreTools -> SETTING_GROUP_MORE
+                        entry.page == "settings.about" -> SETTING_GROUP_ABOUT
+                        else -> {
+                            val parent = toolMenus.entries.first { entry.page == it.key || entry.page in it.value }.key
+                            toolPages.getValue(parent).pageTitleKey
+                        }
                     }
                 }
         }
@@ -181,21 +204,7 @@ fun ToolsScreen(open: (String) -> Unit) {
                                             )
                                         }
                                     }
-                                    val route = entry.route()
-                                    val pinned = route in pins
-                                    IconButton(onClick = {
-                                        repository.updateSettings { current ->
-                                            val saved = current.favoriteSettings
-                                            current.copy(favoriteSettings = if (route in saved) saved - route else saved + route)
-                                        }
-                                    }) {
-                                        Icon(
-                                            if (pinned) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                                            strings[if (pinned) "tools.unpin" else "tools.pin"] + ": " + entry.title(strings),
-                                            modifier = Modifier.size(21.dp),
-                                            tint = if (pinned) colors.primary else colors.onSurfaceVariant,
-                                        )
-                                    }
+                                    Icon(Icons.Rounded.ChevronRight, null, tint = colors.onSurfaceVariant)
                                 }
                                 if (index < matches.lastIndex) {
                                     HorizontalDivider(
@@ -244,6 +253,8 @@ fun SettingsScreen(
     // they are still shown if the user navigates away from Settings.
 
     var editingPort by remember { mutableStateOf(false) }
+    var editingControllerPort by remember { mutableStateOf(false) }
+    var editingSecret by remember { mutableStateOf(false) }
     var editingTestUrl by remember { mutableStateOf(false) }
     var editingUserAgent by remember { mutableStateOf(false) }
     var editingHosts by remember { mutableStateOf(false) }
@@ -259,9 +270,18 @@ fun SettingsScreen(
     var editingGeoMirror by remember { mutableStateOf(false) }
     var editingGeoInterval by remember { mutableStateOf(false) }
     var editingGeoUrl by remember { mutableStateOf<GeoResource?>(null) }
+    var checkingUpdate by remember { mutableStateOf(false) }
 
     fun update(transform: (AppSettings) -> AppSettings) {
         repository.updateSettings(transform)
+    }
+
+    fun openLink(url: String) {
+        val opened = runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            true
+        }.getOrDefault(false)
+        if (!opened) repository.postMessage(strings["settings.openLinkFailed"])
     }
 
     fun reloadCore() {
@@ -360,13 +380,46 @@ fun SettingsScreen(
                         )
                     }
                 }
+                SettingAnchor("general.fontScale", focusAnchor) {
+                    var draft by remember(settings.fontScale) { mutableFloatStateOf(settings.fontScale) }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = strings["settings.fontScale"],
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = "${(draft * 100).roundToInt()}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Slider(
+                            value = draft,
+                            onValueChange = { value -> draft = (value * 20f).roundToInt() / 20f },
+                            onValueChangeFinished = { update { it.copy(fontScale = draft) } },
+                            valueRange = 0.8f..1.4f,
+                            steps = 11,
+                        )
+                        Text(
+                            text = strings["settings.fontScaleHint"],
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
 
             // ------------------------------------------------ application
             if (page == "settings.application") SectionCard {
                 SettingAnchor("app.widget", focusAnchor) {
                     ClickRow(title = strings["settings.widget"], subtitle = strings["settings.widgetHint"], onClick = {
-                        if (!com.lclash.app.StatusWidget.pin(context)) repository.postMessage(strings["widget.manual"])
+                        context.startActivity(android.content.Intent(context, com.lclash.app.WidgetSettingsActivity::class.java))
                     })
                 }
                 SettingAnchor("app.autoRun", focusAnchor) {
@@ -470,6 +523,125 @@ fun SettingsScreen(
                         subtitle = settings.mixedPort.toString(),
                         onClick = { editingPort = true },
                     )
+                }
+                SettingAnchor("net.externalControllerPort", focusAnchor) {
+                    ClickRow(
+                        title = strings["settings.externalControllerPort"],
+                        subtitle = settings.externalControllerPort.toString(),
+                        onClick = { editingControllerPort = true },
+                    )
+                }
+                SettingAnchor("net.externalController", focusAnchor) {
+                    SwitchRow(
+                        title = strings["settings.externalController"],
+                        subtitle = strings["settings.externalControllerDesc"],
+                        checked = settings.externalControllerEnabled,
+                        onCheckedChange = { value ->
+                            update {
+                                it.copy(
+                                    externalControllerEnabled = value,
+                                    externalControllerSecret = if (value && it.externalControllerSecret.isBlank()) {
+                                        ExternalControl.generateSecret()
+                                    } else {
+                                        it.externalControllerSecret
+                                    },
+                                )
+                            }
+                            reloadCore()
+                        },
+                    )
+                }
+                if (settings.externalControllerEnabled) {
+                    SettingAnchor("net.controllerSecret", focusAnchor) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            ClickRow(
+                                title = strings["settings.controllerSecret"],
+                                subtitle = settings.externalControllerSecret.ifBlank {
+                                    strings["settings.controllerSecretEmpty"]
+                                },
+                                onClick = { editingSecret = true },
+                                trailing = {
+                                    IconButton(onClick = {
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        clipboard?.setPrimaryClip(
+                                            ClipData.newPlainText("lclash-controller-secret", settings.externalControllerSecret),
+                                        )
+                                        repository.postMessage(strings["common.copied"])
+                                    }) {
+                                        Icon(
+                                            Icons.Rounded.ContentCopy,
+                                            strings["common.copy"],
+                                            modifier = Modifier.size(20.dp),
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                },
+                            )
+                            Text(
+                                text = strings["settings.controllerSecretHint"],
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                SettingAnchor("net.dashboardPanel", focusAnchor) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = strings["settings.dashboardPanel"],
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        ChoiceChips(
+                            options = ExternalControl.panels.map { it to ExternalControl.panelLabel(it) },
+                            selected = ExternalControl.normalizePanel(settings.dashboardPanel),
+                            onSelect = { value -> update { it.copy(dashboardPanel = value) } },
+                        )
+                        ClickRow(
+                            title = strings.format("settings.openPanel", ExternalControl.panelLabel(settings.dashboardPanel)),
+                            subtitle = if (settings.externalControllerEnabled) {
+                                strings["settings.openPanelHint"]
+                            } else {
+                                strings["settings.openPanelDisabled"]
+                            },
+                            enabled = settings.externalControllerEnabled,
+                            onClick = {
+                                if (controller.runState.value != RunState.STARTED) {
+                                    repository.postMessage(strings["settings.openPanelNotRunning"])
+                                } else {
+                                    val opened = runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ExternalControl.url(settings))))
+                                        true
+                                    }.getOrDefault(false)
+                                    if (!opened) repository.postMessage(strings["settings.openPanelFailed"])
+                                }
+                            },
+                            trailing = {
+                                Icon(
+                                    Icons.Rounded.OpenInNew,
+                                    null,
+                                    tint = if (settings.externalControllerEnabled) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                            },
+                        )
+                        if (ExternalControl.normalizePanel(settings.dashboardPanel) != ExternalControl.ZASHBOARD) {
+                            SwitchRow(
+                                title = strings["settings.dashboardPanelHttps"],
+                                subtitle = strings["settings.dashboardPanelHttpsHint"],
+                                checked = settings.dashboardPanelHttps,
+                                onCheckedChange = { value -> update { it.copy(dashboardPanelHttps = value) } },
+                            )
+                        }
+                        Text(
+                            text = strings["settings.externalControllerHint"],
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 SettingAnchor("net.allowLan", focusAnchor) {
                     SwitchRow(
@@ -1042,12 +1214,133 @@ fun SettingsScreen(
             }
 
             // ----------------------------------------------------- about
-            if (page == "settings.about") SectionCard {
-                SettingAnchor("about.version", focusAnchor) {
-                    LabeledValue(strings["settings.version"], BuildConfig.VERSION_NAME)
+            if (page == "settings.about") {
+                SectionCard(contentSpacing = 14.dp) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AboutAppIcon()
+                        Spacer(Modifier.width(14.dp))
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "Lclash",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            SettingAnchor("about.version", focusAnchor) {
+                                Text(
+                                    text = strings.format(
+                                        "settings.versionValue",
+                                        "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                                    ),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = strings["settings.aboutDesc"],
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                    SettingAnchor("about.coreArch", focusAnchor) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = strings["settings.coreArch"],
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = strings["settings.coreArchValue"],
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
                 }
-                SettingAnchor("about.coreArch", focusAnchor) {
-                    LabeledValue(strings["settings.coreArch"], "arm64-v8a · mihomo")
+                SectionCard(title = strings["tools.more"], contentSpacing = 0.dp) {
+                    AboutLinkRow(
+                        left = {
+                            AboutLinkTile(
+                                title = "GitHub Releases",
+                                icon = Icons.Rounded.Star,
+                                onClick = { openLink(UpdateChecker.RELEASES_URL) },
+                            )
+                        },
+                        right = {
+                            AboutLinkTile(
+                                title = if (checkingUpdate) strings["settings.checkingUpdate"] else strings["settings.checkUpdate"],
+                                icon = Icons.Rounded.Refresh,
+                                external = false,
+                                onClick = {
+                                    if (!checkingUpdate) {
+                                        checkingUpdate = true
+                                        scope.launch {
+                                            val latest = withContext(Dispatchers.IO) { UpdateChecker.latestVersion() }
+                                            checkingUpdate = false
+                                            repository.postMessage(
+                                                when {
+                                                    latest == null -> strings["settings.checkUpdateFailed"]
+                                                    UpdateChecker.isNewer(latest) -> strings.format("settings.updateAvailable", latest)
+                                                    else -> strings["settings.upToDate"]
+                                                },
+                                            )
+                                        }
+                                    }
+                                },
+                            )
+                        },
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                    )
+                    AboutLinkRow(
+                        left = {
+                            AboutLinkTile(
+                                title = strings["settings.aboutRepo"],
+                                icon = Icons.Rounded.Code,
+                                onClick = { openLink(UpdateChecker.REPO_URL) },
+                            )
+                        },
+                        right = {
+                            AboutLinkTile(
+                                title = strings["settings.aboutIssues"],
+                                icon = Icons.Rounded.BugReport,
+                                onClick = { openLink(UpdateChecker.ISSUES_URL) },
+                            )
+                        },
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                    )
+                    AboutLinkRow(
+                        left = {
+                            AboutLinkTile(
+                                prefix = strings["settings.aboutBasedOn"],
+                                title = "FlClash",
+                                icon = Icons.Rounded.AutoAwesome,
+                                onClick = { openLink(UpdateChecker.FLCLASH_URL) },
+                            )
+                        },
+                        right = {
+                            AboutLinkTile(
+                                prefix = strings["settings.aboutPoweredBy"],
+                                title = "Mihomo",
+                                icon = Icons.Rounded.Memory,
+                                onClick = { openLink(UpdateChecker.MIHOMO_URL) },
+                            )
+                        },
+                    )
                 }
             }
         }
@@ -1063,12 +1356,50 @@ fun SettingsScreen(
             onConfirm = { input ->
                 editingPort = false
                 val port = input.toIntOrNull()
-                if (port != null && port in 1..65535) {
+                if (port != null && port in 1..65535 && port != settings.externalControllerPort) {
                     update { it.copy(mixedPort = port) }
                     reloadCore()
+                } else if (port == settings.externalControllerPort) {
+                    repository.postMessage(strings["settings.portConflict"])
                 } else {
                     repository.postMessage(strings.format("settings.saveFailed", strings["settings.mixedPort"]))
                 }
+            },
+        )
+    }
+
+    if (editingControllerPort) {
+        TextInputDialog(
+            title = strings["settings.externalControllerPort"],
+            initial = settings.externalControllerPort.toString(),
+            label = strings["settings.externalControllerPort"],
+            numeric = true,
+            onDismiss = { editingControllerPort = false },
+            onConfirm = { input ->
+                editingControllerPort = false
+                val port = input.toIntOrNull()
+                if (port != null && port in 1..65535 && port != settings.mixedPort) {
+                    update { it.copy(externalControllerPort = port) }
+                    if (settings.externalControllerEnabled) reloadCore()
+                } else if (port == settings.mixedPort) {
+                    repository.postMessage(strings["settings.portConflict"])
+                } else {
+                    repository.postMessage(strings.format("settings.saveFailed", strings["settings.externalControllerPort"]))
+                }
+            },
+        )
+    }
+
+    if (editingSecret) {
+        TextInputDialog(
+            title = strings["settings.controllerSecret"],
+            initial = settings.externalControllerSecret,
+            label = strings["settings.controllerSecret"],
+            onDismiss = { editingSecret = false },
+            onConfirm = { input ->
+                editingSecret = false
+                update { it.copy(externalControllerSecret = input.trim()) }
+                if (settings.externalControllerEnabled) reloadCore()
             },
         )
     }
@@ -1693,4 +2024,102 @@ private fun geoRelativeTime(timestamp: Long?, strings: Strings): String {
     if (days < 30L) return strings.format("geo.daysAgo", days)
     if (days < 365L) return strings.format("geo.monthsAgo", days / 30L)
     return strings.format("geo.yearsAgo", days / 365L)
+}
+
+@Composable
+private fun AboutAppIcon() {
+    Box(
+        modifier = Modifier
+            .size(56.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color(0xFFFFE321)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            painter = painterResource(R.drawable.ic_launcher_foreground),
+            contentDescription = null,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer(scaleX = 1.25f, scaleY = 1.25f),
+        )
+    }
+}
+
+@Composable
+private fun AboutLinkRow(
+    left: @Composable () -> Unit,
+    right: @Composable () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.weight(1f)) { left() }
+        VerticalDivider(
+            modifier = Modifier
+                .padding(vertical = 10.dp)
+                .fillMaxHeight(),
+            thickness = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+        )
+        Box(Modifier.weight(1f)) { right() }
+    }
+}
+
+@Composable
+private fun AboutLinkTile(
+    title: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    prefix: String? = null,
+    external: Boolean = true,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            AppIconBadge(
+                icon = icon,
+                size = 34.dp,
+                containerColor = colors.primary.copy(alpha = 0.12f),
+                contentColor = colors.primary,
+            )
+            Spacer(Modifier.weight(1f))
+            Icon(
+                imageVector = if (external) Icons.Rounded.OpenInNew else Icons.AutoMirrored.Rounded.ArrowForward,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = colors.onSurfaceVariant.copy(alpha = 0.55f),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = buildAnnotatedString {
+                if (prefix != null) {
+                    withStyle(
+                        SpanStyle(
+                            color = colors.onSurfaceVariant,
+                            fontSize = MaterialTheme.typography.labelSmall.fontSize,
+                        ),
+                    ) {
+                        append(prefix)
+                    }
+                    append(" ")
+                }
+                append(title)
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }

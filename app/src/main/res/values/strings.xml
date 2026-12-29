@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Lclash</string>
+    <string name="widget_name">Lclash VPN</string>
+    <string name="widget_description">VPN switch, current node and session traffic</string>
 </resources>

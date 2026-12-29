@@ -45,7 +45,7 @@ class MainActivity : ComponentActivity() {
                 "light" -> false
                 else -> androidx.compose.foundation.isSystemInDarkTheme()
             }
-            LclashTheme(darkTheme = darkTheme, palette = settings.palette) {
+            LclashTheme(darkTheme = darkTheme, palette = settings.palette, fontScale = settings.fontScale) {
                 LclashApp(
                     incomingLink = incomingLink,
                     onConsumeLink = { incomingLink = null },

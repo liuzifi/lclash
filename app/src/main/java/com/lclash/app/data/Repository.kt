@@ -76,6 +76,8 @@ class AppRepository(private val app: Application) {
                 removeLegacyDefaultProfilesSync()
                 fixActiveSelectionSync()
                 reloadAllSync()
+                runCatching { WebUiAssets.ensureExtracted(app) }
+                    .onFailure { GlobalState.log("Web UI extraction skipped: ${it.javaClass.simpleName}") }
                 geo.prepareBundled()
             } catch (error: Throwable) {
                 GlobalState.log("Repository initialization failed: $error")
@@ -623,7 +625,11 @@ class AppRepository(private val app: Application) {
             if (!script.isNullOrBlank() && profile.overwriteType != "rules") {
                 config = ConfigPipeline.applyScript(config, script, failOnError = true)
             }
-            ConfigPipeline.applySettings(config, _settings.value)
+            ConfigPipeline.applySettings(
+                config,
+                _settings.value,
+                WebUiAssets.existingDirectory(app)?.absolutePath,
+            )
             ConfigPipeline.applyRules(config, db.rulesForProfile(profileId))
             val effective = ConfigPipeline.dumpYaml(config)
             if (indexGroups) runCatching {
@@ -636,6 +642,8 @@ class AppRepository(private val app: Application) {
     suspend fun prepareCoreFiles(): String = withContext(Dispatchers.IO) {
         ready.await()
         val id = activeProfileId().takeIf { it > 0 } ?: error("尚未选择配置")
+        runCatching { WebUiAssets.ensureExtracted(app) }
+            .onFailure { GlobalState.log("Web UI extraction skipped: ${it.javaClass.simpleName}") }
         val effective = buildEffectiveConfig(id)
         runCatching { normalizeSelectionsSync(id, effective) }
             .onFailure { GlobalState.log("Selection normalization failed: $it") }

@@ -54,6 +54,7 @@ object ConfigPipeline {
     fun applySettings(
         config: MutableMap<String, Any?>,
         settings: AppSettings,
+        externalUiPath: String? = null,
     ): MutableMap<String, Any?> {
         config["mixed-port"] = settings.mixedPort
         config["allow-lan"] = settings.allowLan
@@ -86,13 +87,25 @@ object ConfigPipeline {
         config["geo-auto-update"] = settings.geoAutoUpdate
         config["geo-update-interval"] = settings.geoAutoUpdateInterval.coerceAtLeast(1)
 
-        // The app talks to the core via JNI. Never leave a profile-provided
-        // controller exposed on a public interface.
+        // Never inherit a profile-provided controller. When external control is
+        // enabled by the user, expose only our loopback/LAN-with-secret endpoint.
         config.remove("external-controller")
         config.remove("external-controller-tls")
+        config.remove("external-controller-unix")
+        config.remove("external-controller-pipe")
+        config.remove("external-controller-cors")
         config.remove("external-ui")
         config.remove("external-ui-url")
+        config.remove("external-ui-name")
         config.remove("secret")
+        if (settings.externalControllerEnabled) {
+            val secret = settings.externalControllerSecret.trim()
+            val host = if (settings.allowLan && secret.isNotEmpty()) "0.0.0.0" else "127.0.0.1"
+            val port = settings.externalControllerPort.coerceIn(1, 65535)
+            config["external-controller"] = "$host:$port"
+            if (secret.isNotEmpty()) config["secret"] = secret
+            if (!externalUiPath.isNullOrBlank()) config["external-ui"] = externalUiPath
+        }
 
         val tun = (config["tun"] as? Map<*, *>)?.let { deepMutable(it) as? MutableMap<String, Any?> }
             ?: mutableMapOf()

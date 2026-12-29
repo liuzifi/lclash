@@ -97,7 +97,7 @@ fun DashboardScreen(
     }
     fun launchScan() { scanLauncher.launch(Unit) }
 
-    var changing by remember { mutableStateOf(false) }
+    val changing by controller.modeChanging.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf(false) }
     var showUrlDialog by remember { mutableStateOf(false) }
     var history by remember(runState) { mutableStateOf(emptyList<Traffic>()) }
@@ -207,19 +207,7 @@ fun DashboardScreen(
                                             val selected = settings.outboundMode.takeIf { it in modes } ?: "rule"
                                             fun switch(mode: String) {
                                                 if (selected == mode || changing || busy) return
-                                                changing = true
-                                                scope.launch {
-                                                    val old = selected
-                                                    try {
-                                                        repository.updateSettings { it.copy(outboundMode = mode) }
-                                                        if (controller.reloadConfig()) {
-                                                            controller.cleanupConnections()
-                                                        } else {
-                                                            repository.updateSettings { it.copy(outboundMode = old) }
-                                                            controller.reloadConfig()
-                                                        }
-                                                    } finally { changing = false }
-                                                }
+                                                controller.switchOutboundMode(mode)
                                             }
                                             ModeSelector(modes, selected, wide && paired, !changing && !busy, ::switch)
                                         }
@@ -888,6 +876,26 @@ private fun DashboardImportAction(icon: ImageVector, label: String, modifier: Mo
 private fun ModeSelector(modes: List<String>, selected: String, horizontal: Boolean, enabled: Boolean, select: (String) -> Unit) {
     val strings = LocalStrings.current
     val colors = MaterialTheme.colorScheme
+    if (!horizontal) {
+        Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            for (mode in modes) {
+                val active = selected == mode
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(MaterialTheme.shapes.small)
+                        .background(if (active) colors.primaryContainer else Color.Transparent)
+                        .selectable(active, enabled = enabled, role = Role.RadioButton) { select(mode) }
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    RadioButton(selected = active, onClick = null, enabled = enabled)
+                    Text(strings["dash.$mode"], style = MaterialTheme.typography.titleSmall,
+                        color = if (active) colors.onPrimaryContainer else colors.onSurface)
+                }
+            }
+        }
+        return
+    }
     val group = Modifier.fillMaxWidth().selectableGroup().clip(MaterialTheme.shapes.medium)
         .background(colors.surfaceContainerHigh).padding(3.dp)
     val options: @Composable (Modifier) -> Unit = { cell ->
@@ -901,13 +909,12 @@ private fun ModeSelector(modes: List<String>, selected: String, horizontal: Bool
                 contentAlignment = Alignment.Center,
             ) {
                 Text(strings["dash.$mode"], style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center,
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                     color = if (active) colors.onPrimary else colors.onSurfaceVariant)
             }
         }
     }
-    if (horizontal) Row(group) { options(Modifier.weight(1f)) }
-    else Column(group) { options(Modifier.fillMaxWidth()) }
+    Row(group) { options(Modifier.weight(1f)) }
 }
 
 private val compactCards = setOf("network", "lan", "memory", "vpn")

@@ -57,7 +57,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lclash.app.AppGraph
 import com.lclash.app.BuildConfig
 import com.lclash.app.CoreEvents
-import com.lclash.app.data.HttpClient
+import com.lclash.app.data.UpdateChecker
 import com.lclash.app.service.RunState
 import com.lclash.app.ui.screens.AccessControlScreen
 import com.lclash.app.ui.screens.ConnectionsScreen
@@ -83,7 +83,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 
 private const val TabMotionMillis = 200
 
@@ -112,27 +111,8 @@ fun LclashApp(
     LaunchedEffect(settings.autoCheckUpdate) {
         if (!settings.autoCheckUpdate) return@LaunchedEffect
         repository.awaitInitialized()
-        val latest = withContext(Dispatchers.IO) {
-            runCatching {
-                val response = HttpClient.request(
-                    "GET", "https://api.github.com/repos/liuzifi/lclash/releases/latest",
-                    headers = mapOf("Accept" to "application/vnd.github+json", "User-Agent" to "Lclash/${BuildConfig.VERSION_NAME}"),
-                    connectTimeoutMs = 5000, readTimeoutMs = 5000,
-                )
-                if (response.code !in 200..299) return@runCatching null
-                JSONObject(String(response.body, Charsets.UTF_8)).optString("tag_name")
-                    .removePrefix("v").takeIf { it.isNotBlank() }
-            }.getOrNull()
-        }
-        fun version(value: String) = value.split('.', '-', '+').take(4).map { it.toIntOrNull() ?: 0 }
-        val newest = latest?.let(::version)
-        val current = version(BuildConfig.VERSION_NAME)
-        var newer = false
-        if (newest != null) for (index in 0..3) {
-            val difference = newest.getOrElse(index) { 0 } - current.getOrElse(index) { 0 }
-            if (difference != 0) { newer = difference > 0; break }
-        }
-        if (newer && latest != null) {
+        val latest = withContext(Dispatchers.IO) { UpdateChecker.latestVersion() } ?: return@LaunchedEffect
+        if (UpdateChecker.isNewer(latest)) {
             repository.postMessage(strings.format("settings.updateAvailable", latest))
         }
     }
