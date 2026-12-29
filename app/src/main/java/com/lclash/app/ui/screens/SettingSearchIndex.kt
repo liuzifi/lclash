@@ -3,6 +3,7 @@ package com.lclash.app.ui.screens
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.lclash.app.ui.PinyinSearch
 import com.lclash.app.ui.Strings
 import java.util.Locale
 
@@ -56,10 +57,14 @@ internal data class SettingSearchEntry(
             }
         }.lowercase(Locale.ROOT)
         val combined = "$title $extra"
-        if (tokens.any { !combined.contains(it) }) return null
+        val titleInitials = PinyinSearch.initials(title)
+        val extraInitials = PinyinSearch.initials(extra)
+        fun matchesToken(text: String, initials: String, token: String) =
+            text.contains(token) || initials.contains(token)
+        if (tokens.any { !combined.contains(it) && !titleInitials.contains(it) && !extraInitials.contains(it) }) return null
         return when {
-            tokens.all { title.contains(it) } -> 3
-            tokens.all { extra.contains(it) } -> 2
+            tokens.all { matchesToken(title, titleInitials, it) } -> 3
+            tokens.all { matchesToken(extra, extraInitials, it) } -> 2
             else -> 1
         }
     }

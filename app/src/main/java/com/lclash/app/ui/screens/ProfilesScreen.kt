@@ -77,6 +77,7 @@ import com.lclash.app.QrScanContract
 import com.lclash.app.data.Profile
 import com.lclash.app.data.ScriptItem
 import com.lclash.app.ui.LocalStrings
+import com.lclash.app.ui.PinyinSearch
 import com.lclash.app.ui.components.AppCard
 import com.lclash.app.ui.components.AppModalBottomSheet
 import com.lclash.app.ui.components.SearchableHeader
@@ -117,7 +118,7 @@ fun ProfilesScreen(
     var failures by remember { mutableStateOf(emptyList<String>()) }
     var updatingAll by remember { mutableStateOf(false) }
     val listState = rememberLazyGridState()
-    val visible = profiles.filter { it.label.contains(query.trim(), true) }
+    val visible = profiles.filter { PinyinSearch.matches(it.label, query) }
     var locate by rememberSaveable { mutableStateOf(true) }
     LaunchedEffect(locate, activeId, profiles.size, query) {
         val index = profiles.indexOfFirst { it.id == activeId }
@@ -517,12 +518,12 @@ private fun ProfileCard(
                             AppMenuItem(strings["profiles.editFile"], Icons.Rounded.Code) { close(onEditFile) }
                             AppMenuItem(strings["profiles.preview"], Icons.Rounded.Visibility) { close(onPreview) }
                             if (profile.isRemote) AppMenuItem(strings["profiles.update"], Icons.Rounded.SyncAlt) { close(onUpdate) }
+                            if (profile.isRemote) AppMenuItem(strings["profiles.copyLink"], Icons.Rounded.Link) { close(onCopyLink) }
                             AppMenuItem(strings["tools.more"], Icons.Rounded.MoreHoriz, Icons.Rounded.ChevronRight) { more = true }
                             AppMenuItem(strings["common.delete"], Icons.Rounded.Delete, destructive = true) { close(onDelete) }
                         } else {
                             AppMenuItem(profile.label, Icons.Rounded.ChevronLeft) { more = false }
                             AppMenuItem(strings["profiles.overwrite"], Icons.Rounded.Tune) { close(onScript) }
-                            if (profile.isRemote) AppMenuItem(strings["profiles.copyLink"], Icons.Rounded.Link) { close(onCopyLink) }
                             AppMenuItem(strings["profiles.export"], Icons.Rounded.FileDownload) { close(onExport) }
                             AppMenuItem(strings["profiles.duplicate"], Icons.Rounded.ContentCopy) { close(onDuplicate) }
                             if (profile.isRemote) AppMenuItem("QR Code", Icons.Rounded.QrCode2) { close(onQr) }

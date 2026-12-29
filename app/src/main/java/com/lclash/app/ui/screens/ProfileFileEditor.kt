@@ -30,6 +30,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.lclash.app.AppGraph
 import com.lclash.app.data.Profile
 import com.lclash.app.ui.LocalStrings
+import com.lclash.app.ui.PinyinSearch
 import com.lclash.app.ui.theme.LocalAppFontScale
 import com.lclash.app.ui.components.AppModalBottomSheet
 import kotlinx.coroutines.*
@@ -142,7 +143,7 @@ private fun OutlineSheet(text: String, close: () -> Unit, jump: (Int) -> Unit) {
     val entries by produceState<List<OutlineEntry>?>(null, text) {
         value = withContext(Dispatchers.Default) { yamlOutline(text) }
     }
-    val filtered = remember(entries, query) { entries?.filter { it.title.contains(query.trim(), ignoreCase = true) } }
+    val filtered = remember(entries, query) { entries?.filter { PinyinSearch.matches(it.title, query) } }
     fun select(offset: Int) {
         scope.launch {
             sheetState.hide()

@@ -70,6 +70,7 @@ import com.lclash.app.data.ProxyGroupUi
 import com.lclash.app.data.ProxyNodeUi
 import com.lclash.app.service.RunState
 import com.lclash.app.ui.LocalStrings
+import com.lclash.app.ui.PinyinSearch
 import com.lclash.app.ui.Strings
 import com.lclash.app.ui.components.AppCard
 import com.lclash.app.ui.components.AppMenu
@@ -102,6 +103,7 @@ fun ProxiesScreen(
     val controller = AppGraph.controller
     val settings by repository.settings.collectAsStateWithLifecycle()
     val delays by CoreEvents.delays.collectAsStateWithLifecycle()
+    val historyCleared by CoreEvents.historyCleared.collectAsStateWithLifecycle()
     val configRevision by controller.configRevision.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
@@ -120,8 +122,11 @@ fun ProxiesScreen(
 
     suspend fun refresh() {
         loading = true
-        groups = loadProxyGroups()
-        loading = false
+        try {
+            groups = loadProxyGroups()
+        } finally {
+            loading = false
+        }
     }
 
     LaunchedEffect(runState, settings.activeProfileId, configRevision) {
@@ -214,20 +219,35 @@ fun ProxiesScreen(
                     IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, strings["tools.more"], tint = MaterialTheme.colorScheme.primary) }
                     AppMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         AppMenuItem(strings["settings.providers"], Icons.Rounded.Poll) { menu = false; onProviders() }
-                        AppMenuItem(strings["common.refresh"], Icons.Rounded.Refresh) { menu = false; scope.launch { refresh() } }
-                        AppMenuItem(strings["proxies.clearDelays"], Icons.Rounded.ClearAll) { menu = false; CoreEvents.clearDelays() }
+                        AppMenuItem(strings["common.refresh"], Icons.Rounded.Refresh) {
+                            menu = false
+                            scope.launch {
+                                refresh()
+                                repository.postMessage(strings["proxies.refreshed"])
+                            }
+                        }
+                        AppMenuItem(strings["proxies.clearDelays"], Icons.Rounded.ClearAll) {
+                            menu = false
+                            CoreEvents.clearDelays()
+                            groups = groups.map { group ->
+                                group.copy(options = group.options.map { it.copy(delay = null) })
+                            }
+                        }
                     }
                 }
             },
         )
 
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-        val visible = remember(availableGroups, query, sort, delays) {
+        val visible = remember(availableGroups, query, sort, delays, historyCleared) {
             availableGroups.map { group ->
-                val nodes = group.options.filter { it.name.contains(query.trim(), true) || it.type.contains(query.trim(), true) }
+                val nodes = group.options.filter { PinyinSearch.matches(it.name, query) || PinyinSearch.matches(it.type, query) }
                 group.copy(options = when (sort) {
                     "name" -> nodes.sortedBy { it.name.lowercase() }
-                    "delay" -> nodes.sortedBy { (delays[it.name] ?: it.delay)?.takeIf { ms -> ms > 0 } ?: Int.MAX_VALUE }
+                    "delay" -> nodes.sortedBy {
+                        val delay = if (delays.containsKey(it.name)) delays[it.name] else if (historyCleared) null else it.delay
+                        delay?.takeIf { ms -> ms > 0 } ?: Int.MAX_VALUE
+                    }
                     else -> nodes
                 })
             }
@@ -316,7 +336,8 @@ fun ProxiesScreen(
                             }
                         }
                         if (open(g)) items(g.options) { node ->
-                            ProxyTile(node, node.name == g.now, delays[node.name] ?: node.delay, settings.proxySize,
+                            val nodeDelay = if (delays.containsKey(node.name)) delays[node.name] else if (historyCleared) null else node.delay
+                            ProxyTile(node, node.name == g.now, nodeDelay, settings.proxySize,
                                 { select(g, node) }, { scope.launch { measureDelay(node.name, settings.testUrl) } },
                                 favorite = !node.isGroup && "${g.name}::${node.name}" in settings.favoriteNodes,
                                 onFavorite = {
@@ -518,7 +539,7 @@ internal fun ProxyGroupCard(
                 }
                 group.options.forEach { node ->
                     val selected = node.name == group.now
-                    val delayValue = delays[node.name] ?: node.delay
+                    val delayValue = if (delays.containsKey(node.name)) delays[node.name] else node.delay
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

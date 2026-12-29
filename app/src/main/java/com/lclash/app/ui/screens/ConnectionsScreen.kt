@@ -49,6 +49,7 @@ import com.lclash.app.AppGraph
 import com.lclash.app.data.ConnectionUi
 import com.lclash.app.service.RunState
 import com.lclash.app.ui.LocalStrings
+import com.lclash.app.ui.PinyinSearch
 import com.lclash.app.ui.components.AppCard
 import com.lclash.app.ui.components.ScreenHeader
 import com.lclash.app.ui.components.SectionCard
@@ -178,7 +179,7 @@ fun ConnectionsScreen(
 
         val visible = remember(snapshot, query, byTraffic) {
             val filtered = snapshot.connections.filter { c ->
-                query.isBlank() || listOf(c.destination, c.source, c.rule, c.chains, c.network).any { it.contains(query.trim(), true) }
+                query.isBlank() || PinyinSearch.matchesAny(listOf(c.destination, c.source, c.rule, c.chains, c.network), query)
             }
             if (byTraffic) filtered.sortedByDescending { it.upload + it.download } else filtered
         }

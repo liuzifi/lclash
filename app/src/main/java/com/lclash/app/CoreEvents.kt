@@ -16,6 +16,10 @@ object CoreEvents {
     private val _delays = MutableStateFlow<Map<String, Int>>(emptyMap())
     val delays = _delays.asStateFlow()
 
+    /** Set after the user clears delay results so historical core delays stay hidden. */
+    private val _historyCleared = MutableStateFlow(false)
+    val historyCleared = _historyCleared.asStateFlow()
+
     private val _logs = MutableStateFlow<List<String>>(emptyList())
     val logs = _logs.asStateFlow()
 
@@ -72,6 +76,7 @@ object CoreEvents {
 
     fun clearDelays() {
         _delays.value = emptyMap()
+        _historyCleared.value = true
     }
 
     private fun addLog(line: String) {

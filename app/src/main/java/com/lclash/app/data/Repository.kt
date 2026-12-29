@@ -588,6 +588,61 @@ class AppRepository(private val app: Application) {
         }
     }
 
+    /**
+     * Adds, overrides or removes a proxy-providers / rule-providers entry in
+     * the active profile's custom override. Passing a null [definition] removes
+     * the override entry (falling back to the profile's own definition, if any).
+     */
+    suspend fun saveProviderDefinition(
+        profileId: Long,
+        kind: String,
+        name: String,
+        definition: Map<String, Any?>?,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        ready.await()
+        runCatching {
+            require(kind == "proxy-providers" || kind == "rule-providers") { "不支持的 Provider 类型" }
+            val safeName = name.trim()
+            require(safeName.isNotEmpty()) { "Provider 名称不能为空" }
+            val current = db.profile(profileId) ?: error("配置不存在")
+            require(!(current.overwriteType == "script" && current.scriptId != null)) {
+                "当前配置正在使用脚本覆写，请先在配置覆写中切换为标准模式后再管理 Provider"
+            }
+            val patch = if (current.customPatch.isNotBlank()) {
+                ConfigPipeline.parseYaml(current.customPatch).toMutableMap()
+            } else {
+                linkedMapOf()
+            }
+            val providers = (patch[kind] as? Map<*, *>)
+                ?.entries
+                ?.associate { it.key.toString() to it.value }
+                ?.toMutableMap()
+                ?: linkedMapOf()
+            if (definition == null) providers.remove(safeName) else providers[safeName] = definition
+            if (providers.isEmpty()) patch.remove(kind) else patch[kind] = providers
+            val nextPatch = if (patch.isEmpty()) "" else ConfigPipeline.dumpYaml(patch)
+            val next = current.copy(
+                overwriteType = if (nextPatch.isBlank() && current.overwriteType == "custom") "standard" else "custom",
+                customPatch = nextPatch,
+            )
+            val rendered = render(next, profileContent(profileId))
+            ConfigPipeline.validateRaw(rendered)
+            val temp = File.createTempFile("_provider", ".yaml", profilesDir)
+            try {
+                temp.writeText(rendered)
+                val message = kotlinx.coroutines.withTimeout(15000L) {
+                    validateCoreConfig(temp.absolutePath).getOrThrow()
+                }
+                require(message.isBlank()) { message }
+            } finally {
+                temp.delete()
+            }
+            db.updateProfile(next)
+            refreshProfilesSync()
+            Unit
+        }
+    }
+
     suspend fun profileRules(id: Long) = withContext(Dispatchers.IO) { db.rulesForProfile(id) }
 
     suspend fun buildEffectiveConfig(profileId: Long = activeProfileId(), preview: Boolean = false): String =

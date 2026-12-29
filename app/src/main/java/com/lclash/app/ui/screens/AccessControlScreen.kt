@@ -92,6 +92,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lclash.app.AppGraph
 import com.lclash.app.data.AppSettings
 import com.lclash.app.ui.LocalStrings
+import com.lclash.app.ui.PinyinSearch
 import com.lclash.app.ui.components.AppModalBottomSheet
 import com.lclash.app.ui.components.ScreenHeader
 import com.lclash.app.ui.components.SectionCard
@@ -178,6 +179,7 @@ private fun compareAppNames(a: InstalledApp, b: InstalledApp): Int {
 private fun matchesQuery(app: InstalledApp, query: String, compactQuery: String): Boolean {
     if (query.isEmpty()) return true
     if (app.label.lowercase(Locale.ROOT).contains(query)) return true
+    if (PinyinSearch.matches(app.label, query)) return true
     if (app.packageName.lowercase(Locale.ROOT).contains(query)) return true
     return app.pinyin.isNotEmpty() && compactQuery.isNotEmpty() && app.pinyin.contains(compactQuery)
 }

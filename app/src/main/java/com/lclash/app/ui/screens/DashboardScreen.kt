@@ -620,6 +620,7 @@ private fun FavoriteNodesTile(
     val controller = AppGraph.controller
     val scope = rememberCoroutineScope()
     val delays by CoreEvents.delays.collectAsStateWithLifecycle()
+    val historyCleared by CoreEvents.historyCleared.collectAsStateWithLifecycle()
     val configRevision by controller.configRevision.collectAsStateWithLifecycle()
     var groups by remember { mutableStateOf(emptyList<ProxyGroupUi>()) }
     var testingAll by remember { mutableStateOf(false) }
@@ -728,7 +729,7 @@ private fun FavoriteNodesTile(
                 favorites.forEach { (group, node) ->
                     key("${group.name}::${node.name}") {
                         val selected = group.now == node.name
-                        val delay = delays[node.name] ?: node.delay
+                        val delay = if (delays.containsKey(node.name)) delays[node.name] else if (historyCleared) null else node.delay
                         val delayText = when {
                             delay == null -> null
                             delay <= 0 -> s["proxies.timeout"]
@@ -781,7 +782,6 @@ private fun FavoriteNodesTile(
                                     .heightIn(min = 40.dp)
                                     .widthIn(min = 40.dp)
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(delayTint.copy(alpha = 0.09f))
                                     .clickable(onClick = { testNode(node) })
                                     .padding(horizontal = 4.dp),
                                 contentAlignment = Alignment.Center,
